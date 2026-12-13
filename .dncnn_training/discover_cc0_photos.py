@@ -51,7 +51,10 @@ BAD_RE = re.compile(
     r"herbarium|specimen|coat_of_arms|crest|seal|flag|logo|signature|letter|patent|"
     r"newspaper|engraving|etching|woodcut|lithograph|postcard|stamp|coin|banknote|"
     r"screenshot|sheet_music|microfilm|plate_\d|pdf|illustration|drawing|sketch|"
-    r"cartoon|avatar|icon|diagram|table_|index_|frontispiece|title_page|archive)",
+    r"cartoon|avatar|icon|table_|index_|frontispiece|title_page|archive|"
+    r"MET\s|_MET_|painting|painted|canvas|oil_on|watercolor|watercolour|fresco|"
+    r"tapestry|statue|sculpture|bust_of|portrait_of_|museum|artifact|artefact|"
+    r"ceramic|porcelain|medal|DP\d{5}|DT\d{3,}|ep\d{2}|ap\d{2}|1[4-8]\d\d|19[0-4]\d)",
     re.IGNORECASE,
 )
 
@@ -62,7 +65,10 @@ def fetch_kw(kw):
         params = {
             "action": "query",
             "generator": "search",
-            "gsrsearch": f'incategory:"CC-Zero" filetype:bitmap {kw} -scan -book -map -diagram -manuscript',
+            "gsrsearch": (
+                f'incategory:"CC-Zero" filetype:bitmap {kw} '
+                '-scan -book -map -diagram -manuscript -painting -MET -watercolor -engraving -drawing'
+            ),
             "gsrnamespace": 6,
             "gsrlimit": 50,
             "gsroffset": gsroffset,
@@ -101,12 +107,13 @@ def fetch_kw(kw):
             if lic_short != "CC0" and "publicdomain/zero/1.0" not in lic_url:
                 continue
             obj_desc = meta.get("ImageDescription", {}).get("value") or ""
-            if BAD_RE.search(obj_desc):
+            cats = meta.get("Categories", {}).get("value") or ""
+            artist = re.sub(r"<[^>]+>", "", (meta.get("Artist", {}).get("value") or "Unknown")).strip()
+            if BAD_RE.search(obj_desc) or BAD_RE.search(cats) or BAD_RE.search(artist):
                 continue
             thumb_url = info.get("thumburl") or info.get("url")
             if not thumb_url:
                 continue
-            artist = re.sub(r"<[^>]+>", "", (meta.get("Artist", {}).get("value") or "Unknown")).strip()
             found.append({
                 "title": title,
                 "url": thumb_url,
@@ -119,6 +126,9 @@ def fetch_kw(kw):
                 "license_url": lic_url or "https://creativecommons.org/publicdomain/zero/1.0/",
                 "artist": artist[:120],
                 "query": kw,
+                "media_type": "photograph",
+                "commercial_use_allowed": True,
+                "attribution_required": False,
             })
         if "continue" not in data or "gsroffset" not in data["continue"]:
             break

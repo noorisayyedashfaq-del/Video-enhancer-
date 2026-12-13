@@ -1,0 +1,15 @@
+{
+  "model_name": "ClearKit Denoise",
+  "onnx_filename": "clearkit-denoise-v1.onnx",
+  "epoch": 8,
+  "total_epochs": 1920,
+  "global_step": 225,
+  "total_steps": 48000,
+  "best_epoch": 8,
+  "best_score": 31.980526078231634,
+  "best_val_loss": 0.12202261295169592,
+  "epochs_no_improve": 0,
+  "latest_sha256": "1526251b8e2179c9609511ddf157436b0cd99043e1ea49c43890e03fe8e8ec1f",
+  "checkpoint_path": "/app/applet/.dncnn_training/checkpoints_v2/checkpoint_latest.pt",
+  "updated_utc": "2026-12-13T15:43:37Z"
+}

@@ -1,0 +1,183 @@
+{
+  "test_image_count": 30,
+  "video_clip_spec": "12 frames 256x256 H.264 MP4 (ffmpeg libx264 crf=28, sensor_sigma=10)",
+  "hardware_notes": {
+    "host_cpu": "Measured via ONNX Runtime CPUExecutionProvider on build container",
+    "android_cpu_and_nnapi": "Not measurable in build container (no Android emulator/ADB device attached); verify on target device via AdaptiveHardwareAccelerator"
+  },
+  "bundled_dncnn": {
+    "model": "dncnn.onnx",
+    "size_bytes": 2226871,
+    "cpu_host_1t": {
+      "mean_ms": 949.23,
+      "median_ms": 948.81
+    },
+    "cpu_host_4t": {
+      "mean_ms": 739.89,
+      "median_ms": 739.71
+    },
+    "metrics": {
+      "0": {
+        "noisy_psnr": 99.0,
+        "noisy_ssim": 1.0,
+        "psnr": 28.203,
+        "ssim": 0.7825,
+        "edge_l1": 0.0304,
+        "edge_corr": 0.8982,
+        "lap_var_ratio": 0.3288,
+        "grad_ratio": 0.6507,
+        "tex_std_ratio": 0.7183
+      },
+      "5": {
+        "noisy_psnr": 34.215,
+        "noisy_ssim": 0.9027,
+        "psnr": 28.228,
+        "ssim": 0.7842,
+        "edge_l1": 0.03027,
+        "edge_corr": 0.8987,
+        "lap_var_ratio": 0.3325,
+        "grad_ratio": 0.6545,
+        "tex_std_ratio": 0.7214
+      },
+      "15": {
+        "noisy_psnr": 24.79,
+        "noisy_ssim": 0.6337,
+        "psnr": 28.428,
+        "ssim": 0.8028,
+        "edge_l1": 0.02912,
+        "edge_corr": 0.906,
+        "lap_var_ratio": 0.3717,
+        "grad_ratio": 0.6879,
+        "tex_std_ratio": 0.7469
+      },
+      "25": {
+        "noisy_psnr": 20.49,
+        "noisy_ssim": 0.4707,
+        "psnr": 28.146,
+        "ssim": 0.8295,
+        "edge_l1": 0.02731,
+        "edge_corr": 0.9087,
+        "lap_var_ratio": 0.522,
+        "grad_ratio": 0.7994,
+        "tex_std_ratio": 0.8223
+      },
+      "50": {
+        "noisy_psnr": 14.924,
+        "noisy_ssim": 0.2647,
+        "psnr": 17.684,
+        "ssim": 0.3458,
+        "edge_l1": 0.11029,
+        "edge_corr": 0.5397,
+        "lap_var_ratio": 12.263,
+        "grad_ratio": 2.3801,
+        "tex_std_ratio": 1.9854
+      }
+    },
+    "h264_video_frames": {
+      "frame_count": 12,
+      "degraded_psnr": 27.584,
+      "degraded_ssim": 0.8122,
+      "psnr": 26.922,
+      "ssim": 0.7412,
+      "edge_corr": 0.8976,
+      "lap_var_ratio": 0.3344
+    }
+  },
+  "clearkit_denoise_v1": {
+    "model": "clearkit-denoise-v1.onnx",
+    "size_bytes": 2227092,
+    "cpu_host_1t": {
+      "mean_ms": 961.34,
+      "median_ms": 961.53
+    },
+    "cpu_host_4t": {
+      "mean_ms": 764.5,
+      "median_ms": 763.32
+    },
+    "metrics": {
+      "0": {
+        "noisy_psnr": 99.0,
+        "noisy_ssim": 1.0,
+        "psnr": 37.617,
+        "ssim": 0.9803,
+        "edge_l1": 0.01218,
+        "edge_corr": 0.9922,
+        "lap_var_ratio": 0.6461,
+        "grad_ratio": 0.8962,
+        "tex_std_ratio": 0.9053
+      },
+      "5": {
+        "noisy_psnr": 34.215,
+        "noisy_ssim": 0.9027,
+        "psnr": 33.352,
+        "ssim": 0.9243,
+        "edge_l1": 0.01956,
+        "edge_corr": 0.975,
+        "lap_var_ratio": 0.8047,
+        "grad_ratio": 0.9647,
+        "tex_std_ratio": 0.9444
+      },
+      "15": {
+        "noisy_psnr": 24.79,
+        "noisy_ssim": 0.6337,
+        "psnr": 27.07,
+        "ssim": 0.7368,
+        "edge_l1": 0.03788,
+        "edge_corr": 0.8973,
+        "lap_var_ratio": 1.6707,
+        "grad_ratio": 1.1795,
+        "tex_std_ratio": 1.0898
+      },
+      "25": {
+        "noisy_psnr": 20.49,
+        "noisy_ssim": 0.4707,
+        "psnr": 23.876,
+        "ssim": 0.604,
+        "edge_l1": 0.05194,
+        "edge_corr": 0.8075,
+        "lap_var_ratio": 2.6736,
+        "grad_ratio": 1.3783,
+        "tex_std_ratio": 1.2297
+      },
+      "50": {
+        "noisy_psnr": 14.924,
+        "noisy_ssim": 0.2647,
+        "psnr": 19.199,
+        "ssim": 0.3922,
+        "edge_l1": 0.08501,
+        "edge_corr": 0.5751,
+        "lap_var_ratio": 6.8014,
+        "grad_ratio": 1.9554,
+        "tex_std_ratio": 1.6413
+      }
+    },
+    "h264_video_frames": {
+      "frame_count": 12,
+      "degraded_psnr": 27.584,
+      "degraded_ssim": 0.8122,
+      "psnr": 28.011,
+      "ssim": 0.8323,
+      "edge_corr": 0.9281,
+      "lap_var_ratio": 0.6928
+    }
+  },
+  "replacement_gate": {
+    "gate_passed": false,
+    "old_avg_psnr": 26.138,
+    "new_avg_psnr": 28.223,
+    "old_avg_ssim": 0.709,
+    "new_avg_ssim": 0.7275,
+    "regressions": [
+      {
+        "sigma": 15,
+        "delta_psnr": -1.358,
+        "delta_ssim": -0.066
+      },
+      {
+        "sigma": 25,
+        "delta_psnr": -4.27,
+        "delta_ssim": -0.2255
+      }
+    ]
+  }
+}
