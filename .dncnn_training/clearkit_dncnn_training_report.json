@@ -1,0 +1,116 @@
+{
+  "model_name": "ClearKit-DnCNN",
+  "owner": "Ashfaqu Seyd / ClearKit",
+  "copyright": "Copyright (c) 2026 Ashfaqu Seyd - ClearKit. All rights reserved.",
+  "architecture": "DnCNN",
+  "architecture_detail": "DnCNN17 (in_channels=1, out_channels=1, features=64, depth=17, residual, BN-fused)",
+  "trained_from_scratch": true,
+  "pretrained_weights_used": false,
+  "completed_epochs": 60,
+  "best_epoch": 58,
+  "global_step": 1320,
+  "files": {
+    "pytorch_model": "clearkit_dncnn.pt",
+    "pytorch_size_bytes": 4504571,
+    "pytorch_sha256": "b4e3541af4e813a5d3507c99edeba3d8c78064182889d5917bddb60d4c3023e6",
+    "onnx_model": "clearkit_dncnn.onnx",
+    "onnx_size_bytes": 2228029,
+    "onnx_sha256": "f898dfc393312aab88938054a8661dfd7d20c469901fa3d1e0a968a14d5d3149"
+  },
+  "onnx_io": {
+    "input_name": "input",
+    "input_shape": [
+      1,
+      1,
+      "height",
+      "width"
+    ],
+    "input_type": "tensor(float)",
+    "output_name": "output",
+    "output_shape": [
+      1,
+      1,
+      "height",
+      "width"
+    ],
+    "output_type": "tensor(float)",
+    "opset_version": 17,
+    "single_file_no_external_data": true,
+    "producer_name": "ClearKit",
+    "doc_string": "Model Name: ClearKit-DnCNN\nArchitecture: DnCNN\nOwner: Ashfaqu Seyd / ClearKit\nTrained from scratch by Ashfaqu Seyd.\nAll rights reserved by Ashfaqu Seyd / ClearKit.",
+    "embedded_metadata": {
+      "model_name": "ClearKit-DnCNN",
+      "owner": "Ashfaqu Seyd / ClearKit",
+      "copyright": "Copyright (c) 2026 Ashfaqu Seyd - ClearKit. All rights reserved.",
+      "architecture": "DnCNN",
+      "architecture_detail": "DnCNN17 (in_channels=1, out_channels=1, features=64, depth=17, residual, BN-fused)",
+      "trained_from_scratch": "true",
+      "pretrained_weights_used": "false",
+      "license": "All rights reserved by Ashfaqu Seyd / ClearKit.",
+      "training_epochs": "60/60",
+      "best_epoch": "58",
+      "global_step": "1320",
+      "target_platform": "Kotlin Android App (ONNX Runtime Mobile)",
+      "input_spec": "input: float32 [1, 1, H, W], grayscale luminance in [0.0, 1.0]",
+      "output_spec": "output: float32 [1, 1, H, W], denoised luminance in [0.0, 1.0]",
+      "source_pytorch_sha256": "b4e3541af4e813a5d3507c99edeba3d8c78064182889d5917bddb60d4c3023e6"
+    }
+  },
+  "verification": {
+    "bn_fuse_max_abs_diff": 4.5e-07,
+    "ort_parity_max_abs_diff": {
+      "64x64": 3e-07,
+      "128x128": 3.6e-07,
+      "192x192": 3.6e-07,
+      "256x256": 3.6e-07,
+      "180x320": 3.6e-07
+    },
+    "forbidden_vendor_strings": {
+      "qualcomm": 0,
+      "aihub": 0,
+      "qairt": 0
+    },
+    "param_count_training": 556097,
+    "param_count_fused_inference": 555137
+  },
+  "validation_metrics_best_21_cc0": {
+    "0": {
+      "psnr": 55.34,
+      "ssim": 0.9972
+    },
+    "15": {
+      "psnr": 29.59,
+      "ssim": 0.8892
+    },
+    "25": {
+      "psnr": 26.67,
+      "ssim": 0.8082
+    },
+    "50": {
+      "psnr": 23.05,
+      "ssim": 0.6313
+    }
+  },
+  "heldout_test_metrics_25_cc0": {
+    "0": {
+      "psnr": 54.39,
+      "ssim": 0.9958
+    },
+    "5": {
+      "psnr": 35.46,
+      "ssim": 0.9516
+    },
+    "15": {
+      "psnr": 29.53,
+      "ssim": 0.864
+    },
+    "25": {
+      "psnr": 26.79,
+      "ssim": 0.7734
+    },
+    "50": {
+      "psnr": 23.45,
+      "ssim": 0.5976
+    }
+  }
+}

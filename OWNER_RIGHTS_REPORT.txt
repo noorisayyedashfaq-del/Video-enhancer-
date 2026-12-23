@@ -1,0 +1,5 @@
+Model Name: ClearKit-DnCNN
+Architecture: DnCNN
+Owner: Ashfaqu Seyd / ClearKit
+Trained from scratch by Ashfaqu Seyd.
+All rights reserved by Ashfaqu Seyd / ClearKit.
