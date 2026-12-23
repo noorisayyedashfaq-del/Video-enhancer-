@@ -1,0 +1,851 @@
+{
+  "evaluation_timestamp_utc": "2026-12-23T02:50:34Z",
+  "environment": {
+    "host_os": "Linux container (no Android device/emulator/ADB attached)",
+    "python_version": "Python 3.11.2",
+    "onnx_version": "1.24.0",
+    "onnxruntime_version": "1.32.0",
+    "available_ort_providers": [
+      "AzureExecutionProvider",
+      "CPUExecutionProvider"
+    ],
+    "real_android_cpu_tested": false,
+    "real_android_nnapi_tested": false,
+    "ffmpeg_version": "ffmpeg version 4.4.2-0ubuntu0.22.04.1+esm17 Copyright (c) 2000-2021 the FFmpeg developers"
+  },
+  "models": {
+    "clearkit_dncnn_onnx": {
+      "path": "clearkit_dncnn.onnx",
+      "size_bytes": 2228029,
+      "size_mb": 2.1248,
+      "sha256": "f898dfc393312aab88938054a8661dfd7d20c469901fa3d1e0a968a14d5d3149",
+      "ir_version": 8,
+      "producer_name": "ClearKit",
+      "producer_version": "1.0",
+      "model_version": 1,
+      "doc_string": "Model Name: ClearKit-DnCNN\nArchitecture: DnCNN\nOwner: Ashfaqu Seyd / ClearKit\nTrained from scratch by Ashfaqu Seyd.\nAll rights reserved by Ashfaqu Seyd / ClearKit.",
+      "opset_imports": [
+        {
+          "domain": "ai.onnx",
+          "version": 17
+        }
+      ],
+      "checker_passed": true,
+      "checker_error": null,
+      "inputs": [
+        {
+          "name": "input",
+          "dtype": "FLOAT",
+          "shape": [
+            1,
+            1,
+            "height",
+            "width"
+          ],
+          "has_dynamic_dims": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dtype": "FLOAT",
+          "shape": [
+            1,
+            1,
+            "height",
+            "width"
+          ],
+          "has_dynamic_dims": true
+        }
+      ],
+      "node_count": 37,
+      "initializer_count": 34,
+      "parameter_elements": 555137,
+      "external_data_initializers": [],
+      "single_file_no_external_data": true,
+      "custom_operator_domains": [],
+      "requires_custom_ops": false,
+      "operator_counts": {
+        "Clip": 1,
+        "Constant": 2,
+        "Conv": 17,
+        "Relu": 16,
+        "Sub": 1
+      },
+      "metadata_props": {
+        "model_name": "ClearKit-DnCNN",
+        "owner": "Ashfaqu Seyd / ClearKit",
+        "copyright": "Copyright (c) 2026 Ashfaqu Seyd - ClearKit. All rights reserved.",
+        "architecture": "DnCNN",
+        "architecture_detail": "DnCNN17 (in_channels=1, out_channels=1, features=64, depth=17, residual, BN-fused)",
+        "trained_from_scratch": "true",
+        "pretrained_weights_used": "false",
+        "license": "All rights reserved by Ashfaqu Seyd / ClearKit.",
+        "training_epochs": "60/60",
+        "best_epoch": "58",
+        "global_step": "1320",
+        "target_platform": "Kotlin Android App (ONNX Runtime Mobile)",
+        "input_spec": "input: float32 [1, 1, H, W], grayscale luminance in [0.0, 1.0]",
+        "output_spec": "output: float32 [1, 1, H, W], denoised luminance in [0.0, 1.0]",
+        "source_pytorch_sha256": "b4e3541af4e813a5d3507c99edeba3d8c78064182889d5917bddb60d4c3023e6"
+      },
+      "vendor_string_hits": {
+        "qualcomm": 0,
+        "aihub": 0,
+        "qairt": 0
+      },
+      "static_nnapi_audit": {
+        "all_ops_standard_nnapi_supported": false,
+        "potentially_unsupported_ops": [
+          "Constant"
+        ],
+        "has_dynamic_axes": true,
+        "note": "Static graph check only. Dynamic H/W axes may prevent NNAPI partition acceleration or force CPU fallback unless fixed at session/input shape (ClearKit Android currently passes fixed 256x256 input tensors with USE_FP16 + CPU_DISABLED). Real Android CPU/NNAPI execution was NOT run in this Linux container."
+      }
+    },
+    "existing_android_dncnn_onnx": {
+      "path": "app/src/main/assets/ai_models/denoise/dncnn.onnx",
+      "size_bytes": 2226871,
+      "size_mb": 2.1237,
+      "sha256": "a27a3212f4583c19441b538820e5c00523cd080934fb289d0db2e9972d54d588",
+      "ir_version": 8,
+      "producer_name": "pytorch",
+      "producer_version": "2.15.0",
+      "model_version": 0,
+      "doc_string": "",
+      "opset_imports": [
+        {
+          "domain": "ai.onnx",
+          "version": 17
+        }
+      ],
+      "checker_passed": true,
+      "checker_error": null,
+      "inputs": [
+        {
+          "name": "input",
+          "dtype": "FLOAT",
+          "shape": [
+            1,
+            1,
+            "height",
+            "width"
+          ],
+          "has_dynamic_dims": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dtype": "FLOAT",
+          "shape": [
+            1,
+            1,
+            "height",
+            "width"
+          ],
+          "has_dynamic_dims": true
+        }
+      ],
+      "node_count": 34,
+      "initializer_count": 34,
+      "parameter_elements": 555137,
+      "external_data_initializers": [],
+      "single_file_no_external_data": true,
+      "custom_operator_domains": [],
+      "requires_custom_ops": false,
+      "operator_counts": {
+        "Conv": 17,
+        "Relu": 16,
+        "Sub": 1
+      },
+      "metadata_props": {},
+      "vendor_string_hits": {
+        "qualcomm": 0,
+        "aihub": 0,
+        "qairt": 0
+      },
+      "static_nnapi_audit": {
+        "all_ops_standard_nnapi_supported": true,
+        "potentially_unsupported_ops": [],
+        "has_dynamic_axes": true,
+        "note": "Static graph check only. Dynamic H/W axes may prevent NNAPI partition acceleration or force CPU fallback unless fixed at session/input shape (ClearKit Android currently passes fixed 256x256 input tensors with USE_FP16 + CPU_DISABLED). Real Android CPU/NNAPI execution was NOT run in this Linux container."
+      }
+    },
+    "clearkit_dncnn_pt_file": {
+      "path": "clearkit_dncnn.pt",
+      "size_bytes": 4504571,
+      "size_mb": 4.2959,
+      "sha256": "b4e3541af4e813a5d3507c99edeba3d8c78064182889d5917bddb60d4c3023e6"
+    }
+  },
+  "dataset_note": {
+    "val_present": 21,
+    "val_listed_in_splits": 80,
+    "heldout_test_present": 25,
+    "heldout_test_listed_in_splits": 30,
+    "crop_size": "256x256 grayscale luminance [0.0, 1.0]",
+    "missing_files_note": "59 validation images and 5 held-out test images listed in dataset_splits.json were absent from .dncnn_training/cc0_natural on disk."
+  },
+  "validation_benchmark": {
+    "summary": {
+      "image_count": 21,
+      "avg_all_5_sigmas": {
+        "existing_psnr": 26.063,
+        "clearkit_psnr": 34.077,
+        "delta_psnr": 8.014,
+        "existing_ssim": 0.7329,
+        "clearkit_ssim": 0.8492,
+        "delta_ssim": 0.1164
+      },
+      "avg_noisy_4_sigmas_5_15_25_50": {
+        "existing_psnr": 25.551,
+        "clearkit_psnr": 28.779,
+        "delta_psnr": 3.228,
+        "existing_ssim": 0.7138,
+        "clearkit_ssim": 0.8122,
+        "delta_ssim": 0.0983
+      },
+      "overall_max_pixel_diff_0_1": 0.636031,
+      "overall_max_pixel_diff_0_255": 162.188
+    },
+    "per_sigma": {
+      "0": {
+        "noisy_psnr": 99.0,
+        "noisy_ssim": 1.0,
+        "existing_dncnn": {
+          "psnr": 28.11,
+          "ssim": 0.8091,
+          "edge_l1": 0.03172,
+          "edge_corr": 0.8759,
+          "lap_var_ratio": 0.293,
+          "grad_ratio": 0.6762,
+          "tex_std_ratio": 0.7612
+        },
+        "clearkit_dncnn": {
+          "psnr": 55.269,
+          "ssim": 0.9975,
+          "edge_l1": 0.00218,
+          "edge_corr": 0.9994,
+          "lap_var_ratio": 0.9539,
+          "grad_ratio": 0.993,
+          "tex_std_ratio": 0.993
+        },
+        "delta_new_minus_old": {
+          "psnr_db": 27.159,
+          "ssim": 0.1885
+        },
+        "pixel_diff_new_vs_old": {
+          "max_abs_diff_0_1": 0.435238,
+          "max_abs_diff_0_255": 110.986,
+          "mean_abs_diff_0_1": 0.028911,
+          "mean_abs_diff_0_255": 7.372
+        },
+        "host_cpu_4t_ms_median": {
+          "existing_dncnn": 365.88,
+          "clearkit_dncnn": 411.12
+        }
+      },
+      "5": {
+        "noisy_psnr": 34.167,
+        "noisy_ssim": 0.9034,
+        "existing_dncnn": {
+          "psnr": 28.141,
+          "ssim": 0.8114,
+          "edge_l1": 0.03157,
+          "edge_corr": 0.8768,
+          "lap_var_ratio": 0.2981,
+          "grad_ratio": 0.6805,
+          "tex_std_ratio": 0.7643
+        },
+        "clearkit_dncnn": {
+          "psnr": 35.466,
+          "ssim": 0.956,
+          "edge_l1": 0.01581,
+          "edge_corr": 0.9568,
+          "lap_var_ratio": 1.3653,
+          "grad_ratio": 1.0422,
+          "tex_std_ratio": 1.0165
+        },
+        "delta_new_minus_old": {
+          "psnr_db": 7.325,
+          "ssim": 0.1446
+        },
+        "pixel_diff_new_vs_old": {
+          "max_abs_diff_0_1": 0.402206,
+          "max_abs_diff_0_255": 102.563,
+          "mean_abs_diff_0_1": 0.029656,
+          "mean_abs_diff_0_255": 7.562
+        },
+        "host_cpu_4t_ms_median": {
+          "existing_dncnn": 366.05,
+          "clearkit_dncnn": 412.35
+        }
+      },
+      "15": {
+        "noisy_psnr": 24.719,
+        "noisy_ssim": 0.6439,
+        "existing_dncnn": {
+          "psnr": 28.404,
+          "ssim": 0.8295,
+          "edge_l1": 0.03044,
+          "edge_corr": 0.8863,
+          "lap_var_ratio": 0.3434,
+          "grad_ratio": 0.7145,
+          "tex_std_ratio": 0.7898
+        },
+        "clearkit_dncnn": {
+          "psnr": 29.562,
+          "ssim": 0.8784,
+          "edge_l1": 0.02675,
+          "edge_corr": 0.9014,
+          "lap_var_ratio": 1.3324,
+          "grad_ratio": 0.9715,
+          "tex_std_ratio": 0.961
+        },
+        "delta_new_minus_old": {
+          "psnr_db": 1.158,
+          "ssim": 0.0489
+        },
+        "pixel_diff_new_vs_old": {
+          "max_abs_diff_0_1": 0.327605,
+          "max_abs_diff_0_255": 83.539,
+          "mean_abs_diff_0_1": 0.022903,
+          "mean_abs_diff_0_255": 5.84
+        },
+        "host_cpu_4t_ms_median": {
+          "existing_dncnn": 420.62,
+          "clearkit_dncnn": 461.48
+        }
+      },
+      "25": {
+        "noisy_psnr": 20.411,
+        "noisy_ssim": 0.4887,
+        "existing_dncnn": {
+          "psnr": 28.087,
+          "ssim": 0.8509,
+          "edge_l1": 0.02914,
+          "edge_corr": 0.8812,
+          "lap_var_ratio": 0.5129,
+          "grad_ratio": 0.8252,
+          "tex_std_ratio": 0.8594
+        },
+        "clearkit_dncnn": {
+          "psnr": 26.731,
+          "ssim": 0.7942,
+          "edge_l1": 0.0338,
+          "edge_corr": 0.8324,
+          "lap_var_ratio": 2.4772,
+          "grad_ratio": 0.9996,
+          "tex_std_ratio": 0.9588
+        },
+        "delta_new_minus_old": {
+          "psnr_db": -1.356,
+          "ssim": -0.0567
+        },
+        "pixel_diff_new_vs_old": {
+          "max_abs_diff_0_1": 0.33221,
+          "max_abs_diff_0_255": 84.714,
+          "mean_abs_diff_0_1": 0.018405,
+          "mean_abs_diff_0_255": 4.693
+        },
+        "host_cpu_4t_ms_median": {
+          "existing_dncnn": 408.11,
+          "clearkit_dncnn": 463.9
+        }
+      },
+      "50": {
+        "noisy_psnr": 14.863,
+        "noisy_ssim": 0.2859,
+        "existing_dncnn": {
+          "psnr": 17.571,
+          "ssim": 0.3636,
+          "edge_l1": 0.11342,
+          "edge_corr": 0.5152,
+          "lap_var_ratio": 205.4398,
+          "grad_ratio": 3.25,
+          "tex_std_ratio": 2.5014
+        },
+        "clearkit_dncnn": {
+          "psnr": 23.357,
+          "ssim": 0.62,
+          "edge_l1": 0.04346,
+          "edge_corr": 0.6804,
+          "lap_var_ratio": 5.4702,
+          "grad_ratio": 1.0382,
+          "tex_std_ratio": 0.9444
+        },
+        "delta_new_minus_old": {
+          "psnr_db": 5.785,
+          "ssim": 0.2565
+        },
+        "pixel_diff_new_vs_old": {
+          "max_abs_diff_0_1": 0.636031,
+          "max_abs_diff_0_255": 162.188,
+          "mean_abs_diff_0_1": 0.089621,
+          "mean_abs_diff_0_255": 22.853
+        },
+        "host_cpu_4t_ms_median": {
+          "existing_dncnn": 329.66,
+          "clearkit_dncnn": 360.69
+        }
+      }
+    }
+  },
+  "heldout_test_benchmark": {
+    "summary": {
+      "image_count": 25,
+      "avg_all_5_sigmas": {
+        "existing_psnr": 26.011,
+        "clearkit_psnr": 33.919,
+        "delta_psnr": 7.908,
+        "existing_ssim": 0.7069,
+        "clearkit_ssim": 0.8362,
+        "delta_ssim": 0.1293
+      },
+      "avg_noisy_4_sigmas_5_15_25_50": {
+        "existing_psnr": 25.509,
+        "clearkit_psnr": 28.801,
+        "delta_psnr": 3.292,
+        "existing_ssim": 0.6891,
+        "clearkit_ssim": 0.7963,
+        "delta_ssim": 0.1072
+      },
+      "overall_max_pixel_diff_0_1": 0.680066,
+      "overall_max_pixel_diff_0_255": 173.417
+    },
+    "per_sigma": {
+      "0": {
+        "noisy_psnr": 99.0,
+        "noisy_ssim": 1.0,
+        "existing_dncnn": {
+          "psnr": 28.018,
+          "ssim": 0.7782,
+          "edge_l1": 0.03096,
+          "edge_corr": 0.8928,
+          "lap_var_ratio": 0.3322,
+          "grad_ratio": 0.6517,
+          "tex_std_ratio": 0.7239
+        },
+        "clearkit_dncnn": {
+          "psnr": 54.391,
+          "ssim": 0.9958,
+          "edge_l1": 0.00175,
+          "edge_corr": 0.9989,
+          "lap_var_ratio": 0.9547,
+          "grad_ratio": 0.9903,
+          "tex_std_ratio": 0.9923
+        },
+        "delta_new_minus_old": {
+          "psnr_db": 26.374,
+          "ssim": 0.2177
+        },
+        "pixel_diff_new_vs_old": {
+          "max_abs_diff_0_1": 0.448787,
+          "max_abs_diff_0_255": 114.441,
+          "mean_abs_diff_0_1": 0.02851,
+          "mean_abs_diff_0_255": 7.27
+        },
+        "host_cpu_4t_ms_median": {
+          "existing_dncnn": 327.35,
+          "clearkit_dncnn": 368.99
+        }
+      },
+      "5": {
+        "noisy_psnr": 34.215,
+        "noisy_ssim": 0.9033,
+        "existing_dncnn": {
+          "psnr": 28.045,
+          "ssim": 0.7798,
+          "edge_l1": 0.03083,
+          "edge_corr": 0.8933,
+          "lap_var_ratio": 0.3361,
+          "grad_ratio": 0.6554,
+          "tex_std_ratio": 0.7266
+        },
+        "clearkit_dncnn": {
+          "psnr": 35.447,
+          "ssim": 0.9512,
+          "edge_l1": 0.01547,
+          "edge_corr": 0.9824,
+          "lap_var_ratio": 1.0129,
+          "grad_ratio": 1.0027,
+          "tex_std_ratio": 0.9933
+        },
+        "delta_new_minus_old": {
+          "psnr_db": 7.402,
+          "ssim": 0.1714
+        },
+        "pixel_diff_new_vs_old": {
+          "max_abs_diff_0_1": 0.462794,
+          "max_abs_diff_0_255": 118.012,
+          "mean_abs_diff_0_1": 0.029263,
+          "mean_abs_diff_0_255": 7.462
+        },
+        "host_cpu_4t_ms_median": {
+          "existing_dncnn": 346.77,
+          "clearkit_dncnn": 392.6
+        }
+      },
+      "15": {
+        "noisy_psnr": 24.784,
+        "noisy_ssim": 0.6365,
+        "existing_dncnn": {
+          "psnr": 28.283,
+          "ssim": 0.7992,
+          "edge_l1": 0.02963,
+          "edge_corr": 0.9004,
+          "lap_var_ratio": 0.3756,
+          "grad_ratio": 0.6901,
+          "tex_std_ratio": 0.7547
+        },
+        "clearkit_dncnn": {
+          "psnr": 29.529,
+          "ssim": 0.8639,
+          "edge_l1": 0.02579,
+          "edge_corr": 0.9272,
+          "lap_var_ratio": 0.769,
+          "grad_ratio": 0.9127,
+          "tex_std_ratio": 0.9159
+        },
+        "delta_new_minus_old": {
+          "psnr_db": 1.245,
+          "ssim": 0.0648
+        },
+        "pixel_diff_new_vs_old": {
+          "max_abs_diff_0_1": 0.333967,
+          "max_abs_diff_0_255": 85.162,
+          "mean_abs_diff_0_1": 0.022717,
+          "mean_abs_diff_0_255": 5.793
+        },
+        "host_cpu_4t_ms_median": {
+          "existing_dncnn": 333.15,
+          "clearkit_dncnn": 371.19
+        }
+      },
+      "25": {
+        "noisy_psnr": 20.481,
+        "noisy_ssim": 0.4748,
+        "existing_dncnn": {
+          "psnr": 28.065,
+          "ssim": 0.8293,
+          "edge_l1": 0.02762,
+          "edge_corr": 0.9065,
+          "lap_var_ratio": 0.5277,
+          "grad_ratio": 0.8095,
+          "tex_std_ratio": 0.8351
+        },
+        "clearkit_dncnn": {
+          "psnr": 26.788,
+          "ssim": 0.7741,
+          "edge_l1": 0.03228,
+          "edge_corr": 0.8665,
+          "lap_var_ratio": 0.7096,
+          "grad_ratio": 0.8974,
+          "tex_std_ratio": 0.8834
+        },
+        "delta_new_minus_old": {
+          "psnr_db": -1.277,
+          "ssim": -0.0552
+        },
+        "pixel_diff_new_vs_old": {
+          "max_abs_diff_0_1": 0.280262,
+          "max_abs_diff_0_255": 71.467,
+          "mean_abs_diff_0_1": 0.018838,
+          "mean_abs_diff_0_255": 4.804
+        },
+        "host_cpu_4t_ms_median": {
+          "existing_dncnn": 239.72,
+          "clearkit_dncnn": 355.3
+        }
+      },
+      "50": {
+        "noisy_psnr": 14.906,
+        "noisy_ssim": 0.269,
+        "existing_dncnn": {
+          "psnr": 17.643,
+          "ssim": 0.348,
+          "edge_l1": 0.11124,
+          "edge_corr": 0.543,
+          "lap_var_ratio": 11.9989,
+          "grad_ratio": 2.3667,
+          "tex_std_ratio": 1.9417
+        },
+        "clearkit_dncnn": {
+          "psnr": 23.441,
+          "ssim": 0.596,
+          "edge_l1": 0.0412,
+          "edge_corr": 0.7295,
+          "lap_var_ratio": 0.6328,
+          "grad_ratio": 0.8669,
+          "tex_std_ratio": 0.8231
+        },
+        "delta_new_minus_old": {
+          "psnr_db": 5.798,
+          "ssim": 0.248
+        },
+        "pixel_diff_new_vs_old": {
+          "max_abs_diff_0_1": 0.680066,
+          "max_abs_diff_0_255": 173.417,
+          "mean_abs_diff_0_1": 0.088793,
+          "mean_abs_diff_0_255": 22.642
+        },
+        "host_cpu_4t_ms_median": {
+          "existing_dncnn": 273.09,
+          "clearkit_dncnn": 354.25
+        }
+      }
+    }
+  },
+  "h264_video_benchmark": {
+    "video_spec": "12 frames 256x256 H.264 MP4 (ffmpeg libx264 crf=28, sensor_sigma=10.0, yuv420p)",
+    "source_set": "heldout_test[:12]",
+    "frame_count": 12,
+    "degraded_psnr": 26.963,
+    "degraded_ssim": 0.8148,
+    "existing_dncnn": {
+      "psnr": 25.892,
+      "ssim": 0.7224,
+      "edge_corr": 0.8806,
+      "lap_var_ratio": 0.3048
+    },
+    "clearkit_dncnn": {
+      "psnr": 27.165,
+      "ssim": 0.8245,
+      "edge_corr": 0.9208,
+      "lap_var_ratio": 0.9927
+    },
+    "delta_new_minus_old": {
+      "psnr_db": 1.274,
+      "ssim": 0.1021
+    },
+    "max_pixel_diff_0_1": 0.38949,
+    "max_pixel_diff_0_255": 99.32
+  },
+  "shape_compatibility_tests": {
+    "clearkit_dncnn": {
+      "256x256": {
+        "success": true,
+        "output_shape": [
+          1,
+          1,
+          256,
+          256
+        ],
+        "output_dtype": "float32",
+        "expected_shape_match": true,
+        "all_finite": true,
+        "output_min": 0.180799,
+        "output_max": 0.871828,
+        "host_cpu_4t_ms": 302.07,
+        "error": null
+      },
+      "512x512": {
+        "success": true,
+        "output_shape": [
+          1,
+          1,
+          512,
+          512
+        ],
+        "output_dtype": "float32",
+        "expected_shape_match": true,
+        "all_finite": true,
+        "output_min": 0.126044,
+        "output_max": 0.881168,
+        "host_cpu_4t_ms": 1506.82,
+        "error": null
+      },
+      "1080p_1920x1080": {
+        "success": true,
+        "output_shape": [
+          1,
+          1,
+          1080,
+          1920
+        ],
+        "output_dtype": "float32",
+        "expected_shape_match": true,
+        "all_finite": true,
+        "output_min": 0.094074,
+        "output_max": 0.864744,
+        "host_cpu_4t_ms": 11670.57,
+        "error": null
+      },
+      "128x128": {
+        "success": true,
+        "output_shape": [
+          1,
+          1,
+          128,
+          128
+        ],
+        "output_dtype": "float32",
+        "expected_shape_match": true,
+        "all_finite": true,
+        "output_min": 0.183237,
+        "output_max": 0.883516,
+        "host_cpu_4t_ms": 84.81,
+        "error": null
+      },
+      "192x192": {
+        "success": true,
+        "output_shape": [
+          1,
+          1,
+          192,
+          192
+        ],
+        "output_dtype": "float32",
+        "expected_shape_match": true,
+        "all_finite": true,
+        "output_min": 0.147207,
+        "output_max": 0.819767,
+        "host_cpu_4t_ms": 196.29,
+        "error": null
+      },
+      "180x320": {
+        "success": true,
+        "output_shape": [
+          1,
+          1,
+          180,
+          320
+        ],
+        "output_dtype": "float32",
+        "expected_shape_match": true,
+        "all_finite": true,
+        "output_min": 0.049435,
+        "output_max": 0.857366,
+        "host_cpu_4t_ms": 299.9,
+        "error": null
+      }
+    },
+    "existing_dncnn": {
+      "256x256": {
+        "success": true,
+        "output_shape": [
+          1,
+          1,
+          256,
+          256
+        ],
+        "output_dtype": "float32",
+        "expected_shape_match": true,
+        "all_finite": true,
+        "output_min": 0.019951,
+        "output_max": 0.982538,
+        "host_cpu_4t_ms": 444.68,
+        "error": null
+      },
+      "512x512": {
+        "success": true,
+        "output_shape": [
+          1,
+          1,
+          512,
+          512
+        ],
+        "output_dtype": "float32",
+        "expected_shape_match": true,
+        "all_finite": true,
+        "output_min": 0.022116,
+        "output_max": 0.984509,
+        "host_cpu_4t_ms": 1628.35,
+        "error": null
+      },
+      "1080p_1920x1080": {
+        "success": true,
+        "output_shape": [
+          1,
+          1,
+          1080,
+          1920
+        ],
+        "output_dtype": "float32",
+        "expected_shape_match": true,
+        "all_finite": true,
+        "output_min": 0.006009,
+        "output_max": 0.997357,
+        "host_cpu_4t_ms": 11839.39,
+        "error": null
+      },
+      "128x128": {
+        "success": true,
+        "output_shape": [
+          1,
+          1,
+          128,
+          128
+        ],
+        "output_dtype": "float32",
+        "expected_shape_match": true,
+        "all_finite": true,
+        "output_min": 0.02842,
+        "output_max": 0.976262,
+        "host_cpu_4t_ms": 63.36,
+        "error": null
+      },
+      "192x192": {
+        "success": true,
+        "output_shape": [
+          1,
+          1,
+          192,
+          192
+        ],
+        "output_dtype": "float32",
+        "expected_shape_match": true,
+        "all_finite": true,
+        "output_min": 0.028048,
+        "output_max": 0.981771,
+        "host_cpu_4t_ms": 190.55,
+        "error": null
+      },
+      "180x320": {
+        "success": true,
+        "output_shape": [
+          1,
+          1,
+          180,
+          320
+        ],
+        "output_dtype": "float32",
+        "expected_shape_match": true,
+        "all_finite": true,
+        "output_min": 0.0148,
+        "output_max": 0.973153,
+        "host_cpu_4t_ms": 302.96,
+        "error": null
+      }
+    }
+  },
+  "replacement_gate": {
+    "criteria": "avg PSNR > existing, avg SSIM > existing, and NO regression < -0.10 dB or < -0.005 SSIM at any sigma in {0, 5, 15, 25, 50}",
+    "validation_split": {
+      "strict_gate_passed": false,
+      "avg_delta_psnr_db": 8.014,
+      "avg_delta_ssim": 0.1164,
+      "regressions": [
+        {
+          "sigma": 25,
+          "delta_psnr_db": -1.356,
+          "delta_ssim": -0.0567
+        }
+      ]
+    },
+    "heldout_test_split": {
+      "strict_gate_passed": false,
+      "avg_delta_psnr_db": 7.908,
+      "avg_delta_ssim": 0.1293,
+      "regressions": [
+        {
+          "sigma": 25,
+          "delta_psnr_db": -1.277,
+          "delta_ssim": -0.0552
+        }
+      ]
+    }
+  },
+  "elapsed_seconds": 228.56
+}
