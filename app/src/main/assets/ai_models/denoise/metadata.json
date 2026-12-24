@@ -1,45 +1,60 @@
 {
-    "model_id": "dncnn",
-    "model_name": "DnCNN",
-    "runtime": "onnx",
-    "precision": "float",
-    "tool_versions": {
-        "qairt": "2.50.0.260828221209",
-        "onnx_runtime": "1.27.1"
-    },
-    "model_files": {
-        "dncnn.onnx": {
-            "inputs": {
-                "image": {
-                    "shape": [
-                        1,
-                        1,
-                        256,
-                        256
-                    ],
-                    "dtype": "float32",
-                    "io_type": "image",
-                    "image_metadata": {
-                        "color_format": "grayscale"
-                    },
-                    "value_range": [
-                        0.0,
-                        1.0
-                    ]
-                }
-            },
-            "outputs": {
-                "denoised_image": {
-                    "shape": [
-                        1,
-                        1,
-                        256,
-                        256
-                    ],
-                    "dtype": "float32"
-                }
-            }
+  "model_id": "clearkit-denoise-v1",
+  "model_name": "ClearKit Denoise",
+  "runtime": "onnx",
+  "precision": "float32",
+  "provenance": {
+    "training_mode": "clean-room-from-scratch",
+    "architecture": "DnCNN17 (17-layer Conv-ReLU BN-fused residual)",
+    "dataset": "ClearKit-CC0-Photo-1.2K (CC0 1.0 Universal)",
+    "commercial_use_allowed": true,
+    "attribution_required": false
+  },
+  "model_files": {
+    "clearkit-denoise-v1.onnx": {
+      "inputs": {
+        "input": {
+          "shape": [
+            1,
+            1,
+            -1,
+            -1
+          ],
+          "dynamic_dims": [
+            "batch=1",
+            "channels=1",
+            "height",
+            "width"
+          ],
+          "dtype": "float32",
+          "io_type": "image",
+          "image_metadata": {
+            "color_format": "grayscale"
+          },
+          "value_range": [
+            0.0,
+            1.0
+          ]
         }
-    },
-    "use_case": "Image Editing"
+      },
+      "outputs": {
+        "output": {
+          "shape": [
+            1,
+            1,
+            -1,
+            -1
+          ],
+          "dynamic_dims": [
+            "batch=1",
+            "channels=1",
+            "height",
+            "width"
+          ],
+          "dtype": "float32"
+        }
+      }
+    }
+  },
+  "use_case": "Video & Image Luminance Denoising"
 }

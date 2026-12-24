@@ -37,8 +37,7 @@ class ExampleRobolectricTest {
 
         val requiredAssets = listOf(
             "ai_models/realesrgan/realesr_general_x4v3.onnx",
-            "ai_models/denoise/dncnn.onnx",
-            "ai_models/denoise/dncnn.data",
+            "ai_models/denoise/clearkit-denoise-v1.onnx",
             "ai_models/face_enhancement/face_detection_yunet_2023mar.onnx",
             "processing/enhancement_profiles.json",
             "configuration/device_profiles.json"
