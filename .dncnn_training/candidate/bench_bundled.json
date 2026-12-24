@@ -2,12 +2,12 @@
   "model": "dncnn.onnx",
   "size_bytes": 2226871,
   "cpu_host_1t": {
-    "mean_ms": 949.23,
-    "median_ms": 948.81
+    "mean_ms": 600.35,
+    "median_ms": 596.6
   },
   "cpu_host_4t": {
-    "mean_ms": 739.89,
-    "median_ms": 739.71
+    "mean_ms": 287.57,
+    "median_ms": 284.59
   },
   "metrics": {
     "0": {
