@@ -1,15 +1,15 @@
 {
   "model_name": "ClearKit Denoise",
   "onnx_filename": "clearkit-denoise-v1.onnx",
-  "epoch": 646,
+  "epoch": 687,
   "total_epochs": 1920,
-  "global_step": 16175,
+  "global_step": 17200,
   "total_steps": 48000,
-  "best_epoch": 632,
-  "best_score": 35.29845011962578,
-  "best_val_loss": 0.08987220237031579,
-  "epochs_no_improve": 12,
-  "latest_sha256": "922e0d58a7c0e4c747ae46d8788171f5c4660d099259b04cce4af080167e2f60",
+  "best_epoch": 676,
+  "best_score": 35.35234469495714,
+  "best_val_loss": 0.09009723551571369,
+  "epochs_no_improve": 8,
+  "latest_sha256": "800269d8e67eab39d75d88874e6abdfcd6cce00c5964deb3cc855237adc2059a",
   "checkpoint_path": "/kaggle/working/clearkit_repo/.dncnn_training/checkpoints_v2/checkpoint_latest.pt",
-  "updated_utc": "2026-12-24T07:51:53Z"
+  "updated_utc": "2026-12-24T07:54:54Z"
 }
