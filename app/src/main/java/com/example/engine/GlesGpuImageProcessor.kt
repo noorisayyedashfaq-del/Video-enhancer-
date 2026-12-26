@@ -1,11 +1,13 @@
 package com.example.engine
 
+import android.graphics.Bitmap
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
 import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
 import android.opengl.GLES31
+import org.opencv.android.Utils
 import org.opencv.core.Mat
 import org.opencv.imgproc.Imgproc
 import java.nio.ByteBuffer
@@ -57,6 +59,7 @@ class GlesGpuImageProcessor {
     private var bufWrapW: Int = 0
     private var bufWrapH: Int = 0
     private var fboIds = IntArray(1)
+    private var eglBoundThreadId: Long = -1L
 
     val isAvailable: Boolean get() = initialized && !probeFailed.get()
 
@@ -170,6 +173,7 @@ class GlesGpuImageProcessor {
 
             // Detach from init thread so processing thread can bind it smoothly
             EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+            eglBoundThreadId = -1L
             initialized = true
             logger?.info("GLES 3.1 GPU Compute shader + 4x 33^3 basis 3D LUTs initialized successfully")
             true
@@ -182,26 +186,61 @@ class GlesGpuImageProcessor {
     }
 
     /**
-     * Benchmarks GLES 3.1 compute dispatch latency on a 256x256 RGBA patch.
+     * Detaches the EGL context from the calling thread (call once at end of video processing
+     * or when tearing down a worker thread; avoids per-frame eglMakeCurrent thrashing).
+     */
+    @Synchronized
+    fun detachThreadContext() {
+        val disp = eglDisplay
+        if (disp != null && disp != EGL14.EGL_NO_DISPLAY && eglBoundThreadId == Thread.currentThread().id) {
+            try {
+                EGL14.eglMakeCurrent(disp, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+            } catch (_: Throwable) {
+            }
+            eglBoundThreadId = -1L
+        }
+    }
+
+    private fun bindContextIfNeeded(): Boolean {
+        val disp = eglDisplay ?: return false
+        val surf = eglSurface ?: return false
+        val ctx = eglContext ?: return false
+        val tid = Thread.currentThread().id
+        if (eglBoundThreadId == tid) return true
+        val ok = EGL14.eglMakeCurrent(disp, surf, surf, ctx)
+        if (ok) {
+            eglBoundThreadId = tid
+        } else {
+            eglBoundThreadId = -1L
+        }
+        return ok
+    }
+
+    /**
+     * Benchmarks GLES 3.1 compute + glReadPixels round-trip latency at 640x360 RGBA
+     * so drivers with catastrophic synchronous readback stalls are caught and bypassed.
      * Returns duration in ms or null if unsupported.
      */
     @Synchronized
     fun benchmarkMs(): Long? {
         if (!ensureInitialized()) return null
-        val testMat = Mat(256, 256, org.opencv.core.CvType.CV_8UC3)
+        val w = 640
+        val h = 360
+        val testMat = Mat(h, w, org.opencv.core.CvType.CV_8UC4)
         return try {
-            testMat.setTo(org.opencv.core.Scalar(90.0, 120.0, 150.0))
-            // Warmup
-            if (!enhanceBgrInPlace(testMat, sharpness = 0.25f, contrast = 1.08f, saturation = 1.06f)) {
+            testMat.setTo(org.opencv.core.Scalar(90.0, 120.0, 150.0, 255.0))
+            // Warmup (allocates textures + compiles driver pipeline)
+            if (!enhanceRgbaInPlace(testMat, sharpness = 0.25f, contrast = 1.08f, saturation = 1.06f)) {
                 return null
             }
             val t0 = System.nanoTime()
-            val ok = enhanceBgrInPlace(testMat, sharpness = 0.25f, contrast = 1.08f, saturation = 1.06f)
+            val ok = enhanceRgbaInPlace(testMat, sharpness = 0.25f, contrast = 1.08f, saturation = 1.06f)
             if (!ok) null else ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
         } catch (_: Throwable) {
             null
         } finally {
             testMat.release()
+            detachThreadContext()
         }
     }
 
@@ -247,11 +286,73 @@ class GlesGpuImageProcessor {
         return ok
     }
 
+    private fun ensureDirectBuffers(w: Int, h: Int): Boolean {
+        val neededBytes = w * h * 4
+        if (inPixelBuf == null || inPixelBuf!!.capacity() < neededBytes) {
+            inPixelBuf = ByteBuffer.allocateDirect(neededBytes).order(ByteOrder.nativeOrder())
+            inBufMatWrap?.release(); inBufMatWrap = null
+        }
+        if (outPixelBuf == null || outPixelBuf!!.capacity() < neededBytes) {
+            outPixelBuf = ByteBuffer.allocateDirect(neededBytes).order(ByteOrder.nativeOrder())
+            outBufMatWrap?.release(); outBufMatWrap = null
+        }
+        if (bufWrapW != w || bufWrapH != h || inBufMatWrap == null || outBufMatWrap == null) {
+            inBufMatWrap?.release()
+            outBufMatWrap?.release()
+            inBufMatWrap = Mat(h, w, org.opencv.core.CvType.CV_8UC4, inPixelBuf!!)
+            outBufMatWrap = Mat(h, w, org.opencv.core.CvType.CV_8UC4, outPixelBuf!!)
+            bufWrapW = w
+            bufWrapH = h
+        }
+        return true
+    }
+
+    /**
+     * Returns an off-heap CV_8UC4 Mat backed directly by the GPU upload buffer so callers can
+     * run `Imgproc.cvtColor(bgr, inRgbaMat, COLOR_BGR2RGBA)` straight into GPU staging memory
+     * without an extra full-frame `rgba.copyTo(...)`.
+     */
+    @Synchronized
+    fun getReusableInputRgbaMat(w: Int, h: Int): Mat? {
+        if (!initialized || probeFailed.get() || w < 16 || h < 16) return null
+        return try {
+            ensureDirectBuffers(w, h)
+            inBufMatWrap
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Runs the GLES 3.1 compute shader on pixels already written into [getReusableInputRgbaMat],
+     * reads the result straight into [outPixelBuf], and writes directly into [outBitmap] via
+     * OpenCV's native `Utils.matToBitmap` (eliminates both full-frame RGBA staging copies).
+     */
+    @Synchronized
+    fun enhanceBoundInputToBitmap(
+        w: Int,
+        h: Int,
+        outBitmap: Bitmap,
+        gradeUniforms: ColorGradeUniforms
+    ): Boolean {
+        if (!initialized || probeFailed.get() || w < 16 || h < 16) return false
+        if (outBitmap.width != w || outBitmap.height != h) return false
+        if (bufWrapW != w || bufWrapH != h || inPixelBuf == null || outBufMatWrap == null) return false
+        val ok = runComputeShaderAndReadback(w, h, gradeUniforms)
+        if (!ok) return false
+        return try {
+            Utils.matToBitmap(outBufMatWrap!!, outBitmap)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     /**
      * Zero-conversion GLES 3.1 compute shader enhancement directly on a CV_8UC4 RGBA Mat.
      * Executes linear-light CAT16 WB, smooth tone curve, hardware-trilinear 3D LUT blending,
      * continuous skin-shielded vibrance, soft gamut compression, and IGN dithering in 1 pass.
-     * Reuses immutable glTexStorage2D / glTexStorage3D textures across frames.
+     * Reuses immutable glTexStorage2D / glTexStorage3D textures and keeps EGL context sticky on thread.
      */
     @Synchronized
     fun enhanceRgbaInPlace(
@@ -283,32 +384,33 @@ class GlesGpuImageProcessor {
         )
 
         return try {
-            if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+            ensureDirectBuffers(w, h)
+            // Direct native C++ Mat -> off-heap DirectByteBuffer copy (no JVM ByteArray bounce)
+            rgba.copyTo(inBufMatWrap!!)
+            val ok = runComputeShaderAndReadback(w, h, u)
+            if (ok) {
+                outBufMatWrap!!.copyTo(rgba)
+            }
+            ok
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun runComputeShaderAndReadback(
+        w: Int,
+        h: Int,
+        u: ColorGradeUniforms
+    ): Boolean {
+        val inBuf = inPixelBuf ?: return false
+        val outBuf = outPixelBuf ?: return false
+        val neededBytes = w * h * 4
+
+        return try {
+            if (!bindContextIfNeeded()) {
                 return false
             }
 
-            val neededBytes = w * h * 4
-            val inBuf = inPixelBuf?.takeIf { it.capacity() >= neededBytes }
-                ?: ByteBuffer.allocateDirect(neededBytes).order(ByteOrder.nativeOrder()).also {
-                    inPixelBuf = it
-                    inBufMatWrap?.release(); inBufMatWrap = null
-                }
-            val outBuf = outPixelBuf?.takeIf { it.capacity() >= neededBytes }
-                ?: ByteBuffer.allocateDirect(neededBytes).order(ByteOrder.nativeOrder()).also {
-                    outPixelBuf = it
-                    outBufMatWrap?.release(); outBufMatWrap = null
-                }
-            if (bufWrapW != w || bufWrapH != h || inBufMatWrap == null || outBufMatWrap == null) {
-                inBufMatWrap?.release()
-                outBufMatWrap?.release()
-                inBufMatWrap = Mat(h, w, org.opencv.core.CvType.CV_8UC4, inBuf)
-                outBufMatWrap = Mat(h, w, org.opencv.core.CvType.CV_8UC4, outBuf)
-                bufWrapW = w
-                bufWrapH = h
-            }
-
-            // Direct native C++ Mat -> off-heap DirectByteBuffer copy (eliminates 33MB/frame JVM ByteArray bounce at 4K)
-            rgba.copyTo(inBufMatWrap!!)
             inBuf.position(0)
             inBuf.limit(neededBytes)
 
@@ -398,16 +500,13 @@ class GlesGpuImageProcessor {
             outBuf.limit(neededBytes)
             GLES31.glReadPixels(0, 0, w, h, GLES31.GL_RGBA, GLES31.GL_UNSIGNED_BYTE, outBuf)
             GLES31.glBindFramebuffer(GLES31.GL_FRAMEBUFFER, 0)
-
-            outBufMatWrap!!.copyTo(rgba)
-
-            EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
             true
         } catch (_: Throwable) {
             try {
                 EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
             } catch (_: Throwable) {
             }
+            eglBoundThreadId = -1L
             false
         }
     }
@@ -481,6 +580,7 @@ class GlesGpuImageProcessor {
             allocatedTexW = 0
             allocatedTexH = 0
             fboIds[0] = 0
+            eglBoundThreadId = -1L
             initialized = false
         }
     }
@@ -515,6 +615,9 @@ class GlesGpuImageProcessor {
     }
 
     companion object {
+        /** Max acceptable 640x360 compute+glReadPixels round-trip ms before falling back to SIMD OpenCV. */
+        const val MAX_FAST_640x360_MS = 35L
+
         private const val COMPUTE_SHADER_SOURCE = """
             #version 310 es
             precision highp float;
@@ -542,6 +645,8 @@ class GlesGpuImageProcessor {
             uniform float uSkinProtect;
             uniform float uDitherStrength;
             uniform float uFrameSeed;
+
+            shared vec3 sTile[18][18];
 
             vec3 srgbToLinear(vec3 c) {
                 vec3 lo = c / 12.92;
@@ -576,20 +681,35 @@ class GlesGpuImageProcessor {
 
             void main() {
                 ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+                ivec2 lid = ivec2(gl_LocalInvocationID.xy);
+                int maxX = uWidth - 1;
+                int maxY = uHeight - 1;
+                ivec2 cPos = ivec2(clamp(pos.x, 0, maxX), clamp(pos.y, 0, maxY));
+
+                // Cooperative shared-memory tile load (cuts global imageLoad reads ~5x per pixel)
+                sTile[lid.y + 1][lid.x + 1] = imageLoad(uInput, cPos).rgb;
+                if (lid.y == 0) sTile[0][lid.x + 1] = imageLoad(uInput, ivec2(cPos.x, max(cPos.y - 1, 0))).rgb;
+                if (lid.y == 15) sTile[17][lid.x + 1] = imageLoad(uInput, ivec2(cPos.x, min(cPos.y + 1, maxY))).rgb;
+                if (lid.x == 0) sTile[lid.y + 1][0] = imageLoad(uInput, ivec2(max(cPos.x - 1, 0), cPos.y)).rgb;
+                if (lid.x == 15) sTile[lid.y + 1][17] = imageLoad(uInput, ivec2(min(cPos.x + 1, maxX), cPos.y)).rgb;
+                barrier();
+
                 if (pos.x >= uWidth || pos.y >= uHeight) return;
 
-                vec3 c = imageLoad(uInput, pos).rgb;
-                vec3 n = imageLoad(uInput, ivec2(pos.x, max(pos.y - 1, 0))).rgb;
-                vec3 s = imageLoad(uInput, ivec2(pos.x, min(pos.y + 1, uHeight - 1))).rgb;
-                vec3 w = imageLoad(uInput, ivec2(max(pos.x - 1, 0), pos.y)).rgb;
-                vec3 e = imageLoad(uInput, ivec2(min(pos.x + 1, uWidth - 1), pos.y)).rgb;
+                vec3 c = sTile[lid.y + 1][lid.x + 1];
+                vec3 resSrgb = c;
+                if (uSharpness > 0.002) {
+                    vec3 n = sTile[lid.y][lid.x + 1];
+                    vec3 s = sTile[lid.y + 2][lid.x + 1];
+                    vec3 w = sTile[lid.y + 1][lid.x];
+                    vec3 e = sTile[lid.y + 1][lid.x + 2];
 
-                // 1. Halo-clamped directional detail sharpening / deblurring
-                vec3 minN = min(c, min(min(n, s), min(w, e)));
-                vec3 maxN = max(c, max(max(n, s), max(w, e)));
-                vec3 blur = (n + s + w + e) * 0.25;
-                vec3 detail = c - blur;
-                vec3 resSrgb = clamp(c + detail * uSharpness, minN, maxN);
+                    // 1. Halo-clamped directional detail sharpening / deblurring
+                    vec3 minN = min(c, min(min(n, s), min(w, e)));
+                    vec3 maxN = max(c, max(max(n, s), max(w, e)));
+                    vec3 blur = (n + s + w + e) * 0.25;
+                    resSrgb = clamp(c + (c - blur) * uSharpness, minN, maxN);
+                }
 
                 // 2. Linear-light CAT16 3x3 white balance matrix
                 vec3 lin = max(uWbMatrix * srgbToLinear(resSrgb), vec3(0.0));
@@ -628,13 +748,18 @@ class GlesGpuImageProcessor {
                 lin = max(lin * (targetLin / lumIn), vec3(0.0));
                 vec3 res = linearToSrgb(clamp(lin, 0.0, 1.0));
 
-                // 4. Adaptive 4-basis hardware-trilinear 33x33x33 3D LUT blending
+                // 4. Adaptive 4-basis hardware-trilinear 33x33x33 3D LUT blending (skip zero-weight fetches)
                 vec3 lutCoord = (res * 32.0 + 0.5) / 33.0;
-                vec3 graded = texture(uLut0, lutCoord).rgb * uLutWeights.x
-                    + texture(uLut1, lutCoord).rgb * uLutWeights.y
-                    + texture(uLut2, lutCoord).rgb * uLutWeights.z
-                    + texture(uLut3, lutCoord).rgb * uLutWeights.w;
-                res = clamp(mix(res, graded, 0.90), 0.0, 1.0);
+                vec3 graded = vec3(0.0);
+                float wSum = 0.0;
+                if (uLutWeights.x > 0.004) { graded += texture(uLut0, lutCoord).rgb * uLutWeights.x; wSum += uLutWeights.x; }
+                if (uLutWeights.y > 0.004) { graded += texture(uLut1, lutCoord).rgb * uLutWeights.y; wSum += uLutWeights.y; }
+                if (uLutWeights.z > 0.004) { graded += texture(uLut2, lutCoord).rgb * uLutWeights.z; wSum += uLutWeights.z; }
+                if (uLutWeights.w > 0.004) { graded += texture(uLut3, lutCoord).rgb * uLutWeights.w; wSum += uLutWeights.w; }
+                if (wSum > 0.001) {
+                    graded /= wSum;
+                    res = clamp(mix(res, graded, 0.90), 0.0, 1.0);
+                }
 
                 // 5. Coupled selective Vibrance + Saturation with continuous smoothstep skin-tone shield
                 float luma = dot(res, vec3(0.299, 0.587, 0.114));

@@ -54,6 +54,29 @@ object DnCnnResidualMath {
     const val Q4_SCALE = 16.0
     const val EDGE_DIFF_THRESHOLD = 9
 
+    /**
+     * Selects optimal dynamic input resolution for clearkit-denoise-v1.onnx ([1, 1, -1, -1]).
+     * Because the residual noise field is bilinearly upsampled to full frame, smaller working
+     * grids preserve strong denoising quality while slashing FLOPs by 2.6x - 7.1x on CPU/mid GPUs.
+     */
+    fun chooseOptimalWorkingSize(
+        measured256EqMs: Long,
+        isHardwareAccelerated: Boolean
+    ): Int {
+        val ms = measured256EqMs.coerceAtLeast(1L)
+        return when {
+            isHardwareAccelerated && ms <= 22L -> 256
+            ms <= 65L -> 160
+            ms <= 180L -> 128
+            else -> 96
+        }
+    }
+
+    fun computeFlopsReductionVs256(workingSize: Int): Double {
+        val s = workingSize.coerceIn(64, 256).toDouble()
+        return (256.0 * 256.0) / (s * s)
+    }
+
     fun clampStrength(strength: Float): Double = strength.toDouble().coerceIn(0.10, 0.95)
 
     fun quantizeResidualToQ4(
@@ -186,11 +209,16 @@ class OnnxAiInferenceEngine(private val context: Context) {
         val future: Future<Boolean>
     )
 
-    // Double-buffered zero-copy off-heap DnCNN [1, 1, 256, 256] (Slot 0 inline, Slot 1 async prefetch)
-    private val dncnnTileSize = 256
-    private val dncnnTilePixels = dncnnTileSize * dncnnTileSize
-    private val dncnnShape = longArrayOf(1L, 1L, dncnnTileSize.toLong(), dncnnTileSize.toLong())
+    // Double-buffered zero-copy off-heap DnCNN [1, 1, W, W] (dynamically scaled 96/128/160/256 for speed)
+    @Volatile
+    var dncnnTileSize: Int = 128
+        private set
+    private val dncnnTilePixels: Int get() = dncnnTileSize * dncnnTileSize
+    private var dncnnShape: LongArray = longArrayOf(1L, 1L, dncnnTileSize.toLong(), dncnnTileSize.toLong())
+    private var dncnnAllocTileSize: Int = 0
     private val dncnnSessionLock = Any()
+    private val srInputMapCache = HashMap<String, OnnxTensor>(2)
+    private val dncnnInputMapCache = HashMap<String, OnnxTensor>(2)
 
     private val dncnnInByteBufs = arrayOfNulls<ByteBuffer>(2)
     private val dncnnInFloatBufs = arrayOfNulls<FloatBuffer>(2)
@@ -308,9 +336,39 @@ class OnnxAiInferenceEngine(private val context: Context) {
         dncnnRankedSessions = bundle.dncnnRankedSessions
         dncnnActiveIndex = 0
 
+        // Choose optimal dynamic DnCNN input size from real measured latency (avoids 72 GFLOP/f CPU stalls)
+        val dnPlan = bundle.profile.plans[ModelKind.DNCNN]
+        val dnIsHw = dnPlan?.selectedKind == com.example.model.AcceleratorKind.GPU ||
+            dnPlan?.selectedKind == com.example.model.AcceleratorKind.NPU
+        // Accelerator benchmarks DnCNN at 128x128 -> scale x4 for 256x256 equivalent cost
+        val dn256EqMs = (dnPlan?.measuredLatencyMs ?: 40L) * 4L
+        val chosenDnSize = DnCnnResidualMath.chooseOptimalWorkingSize(dn256EqMs, dnIsHw)
+        if (chosenDnSize != dncnnTileSize) {
+            releaseDnCnnBuffersOnly()
+            dncnnTileSize = chosenDnSize
+            dncnnShape = longArrayOf(1L, 1L, chosenDnSize.toLong(), chosenDnSize.toLong())
+        }
+
+        // Verify GLES 3.1 compute + readback is actually faster than CPU fallback at realistic HD size
+        if (glesGpuAvailable) {
+            val gpuHdMs = gpuProcessor.benchmarkMs()
+            if (gpuHdMs == null || gpuHdMs > GlesGpuImageProcessor.MAX_FAST_640x360_MS) {
+                logger?.info(
+                    "GLES 3.1 readback benchmark too slow (${gpuHdMs ?: -1}ms @ 640x360); using faster native SIMD OpenCV path"
+                )
+                glesGpuAvailable = false
+            } else {
+                logger?.info("GLES 3.1 compute benchmark passed: ${gpuHdMs}ms @ 640x360")
+            }
+        }
+
         refreshActiveLabelsAndSummary()
         lastInitDurationMs = System.currentTimeMillis() - t0
-        logger?.info("Adaptive AI init finished in ${lastInitDurationMs}ms: $activeProviderDescription • [$benchmarkDetails]")
+        val dnReduction = DnCnnResidualMath.computeFlopsReductionVs256(dncnnTileSize)
+        logger?.info(
+            "Adaptive AI init finished in ${lastInitDurationMs}ms: $activeProviderDescription • " +
+                "DnCNN=${dncnnTileSize}px (${String.format(java.util.Locale.US, "%.1fx", dnReduction)} lighter than 256px) • [$benchmarkDetails]"
+        )
     }
 
     @Synchronized
@@ -340,6 +398,14 @@ class OnnxAiInferenceEngine(private val context: Context) {
                 runtimeFallbacksCount++
                 refreshActiveLabelsAndSummary()
                 logger?.warn("Thermal critical demotion for Real-ESRGAN -> ${srRankedSessions[srActiveIndex].first.displayLabel}")
+            }
+            if (dncnnTileSize > 96) {
+                synchronized(dncnnSessionLock) {
+                    releaseDnCnnBuffersOnly()
+                    dncnnTileSize = 96
+                    dncnnShape = longArrayOf(1L, 1L, 96L, 96L)
+                }
+                logger?.warn("Thermal critical step-down for DnCNN working size -> 96px (7.1x lighter)")
             }
         }
     }
@@ -383,13 +449,14 @@ class OnnxAiInferenceEngine(private val context: Context) {
         val h = srcBgr.rows()
         if (w < 8 || h < 8) return null
 
+        val activeSize = dncnnTileSize
         return try {
             ensureDnCnnSlotBuffers(1)
             val preBgr = dncnnAsyncBgrSmall ?: Mat().also { dncnnAsyncBgrSmall = it }
-            if (w <= dncnnTileSize && h <= dncnnTileSize) {
+            if (w <= activeSize && h <= activeSize) {
                 srcBgr.copyTo(preBgr)
             } else {
-                Imgproc.resize(srcBgr, preBgr, Size(dncnnTileSize.toDouble(), dncnnTileSize.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+                Imgproc.resize(srcBgr, preBgr, Size(activeSize.toDouble(), activeSize.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
             }
 
             val exec = dncnnAsyncExecutor ?: Executors.newSingleThreadExecutor { r ->
@@ -542,14 +609,18 @@ class OnnxAiInferenceEngine(private val context: Context) {
             Core.add(yQ4, resQ4Up, yQ4)
             yQ4.convertTo(u8Out, CvType.CV_8UC1, 1.0 / DnCnnResidualMath.Q4_SCALE, 0.0)
 
-            // Fast edge-gated 3x3 smoothing on flat low-gradient blocks only
-            val grainSigmaBlend = (blend * 0.28).coerceIn(0.04, 0.24)
-            Imgproc.GaussianBlur(u8Out, blurU8, Size(3.0, 3.0), 0.75)
-            Core.absdiff(u8Out, blurU8, diffU8)
-            Imgproc.threshold(diffU8, flatMask, DnCnnResidualMath.EDGE_DIFF_THRESHOLD.toDouble(), 255.0, Imgproc.THRESH_BINARY_INV)
-            Core.addWeighted(blurU8, grainSigmaBlend, u8Out, 1.0 - grainSigmaBlend, 0.0, blendedU8)
-            u8Out.copyTo(yChan)
-            blendedU8.copyTo(yChan, flatMask)
+            // Fast edge-gated 3x3 smoothing on flat low-gradient blocks only (skipped on low-strength HD to save 5 full-res passes)
+            if (blend >= 0.48) {
+                val grainSigmaBlend = (blend * 0.28).coerceIn(0.04, 0.24)
+                Imgproc.boxFilter(u8Out, blurU8, -1, Size(3.0, 3.0))
+                Core.absdiff(u8Out, blurU8, diffU8)
+                Imgproc.threshold(diffU8, flatMask, DnCnnResidualMath.EDGE_DIFF_THRESHOLD.toDouble(), 255.0, Imgproc.THRESH_BINARY_INV)
+                Core.addWeighted(blurU8, grainSigmaBlend, u8Out, 1.0 - grainSigmaBlend, 0.0, blendedU8)
+                u8Out.copyTo(yChan)
+                blendedU8.copyTo(yChan, flatMask)
+            } else {
+                u8Out.copyTo(yChan)
+            }
             true to usedPrefetchHit
         } catch (t: Throwable) {
             logger?.warn("DnCNN execution error (${t.message})")
@@ -592,7 +663,9 @@ class OnnxAiInferenceEngine(private val context: Context) {
                 try {
                     val inputName = session.inputNames.first()
                     inFloatBuf.rewind()
-                    session.run(mapOf(inputName to cachedTensor)).use { results ->
+                    dncnnInputMapCache.clear()
+                    dncnnInputMapCache[inputName] = cachedTensor
+                    session.run(dncnnInputMapCache).use { results ->
                         val outTensor = results[0] as OnnxTensor
                         val srcOutBuf = outTensor.floatBuffer
                         srcOutBuf.position(0)
@@ -653,6 +726,7 @@ class OnnxAiInferenceEngine(private val context: Context) {
         fallbackSharpnessBoost: Float = 0.28f,
         isSceneCut: Boolean = false,
         modeBudgetFrameMs: Long = AiSpeedPolicy.MAX_ACCEPTABLE_AI_FRAME_MS,
+        skipPostSharpen: Boolean = false,
         isCancelled: () -> Boolean,
         logger: EngineDiagnosticsLogger? = null,
         onTileProgress: (done: Int, total: Int, tileSize: Int) -> Unit = { _, _, _ -> }
@@ -708,14 +782,12 @@ class OnnxAiInferenceEngine(private val context: Context) {
         ensureNativeWorkMats(inW, inH, safeOutW, safeOutH, allocateAccum = grid.totalTiles > 1)
         ensureTileBuffers(safeTileSize)
 
-        val localRgb = srcRgbMat!!
-        Imgproc.cvtColor(srcBgr, localRgb, Imgproc.COLOR_BGR2RGB)
-
-        val srSourceRgb = if (srInW == inW && srInH == inH) {
-            localRgb
+        // Zero-conversion BGR->NCHW RGB: feed srcBgr directly & extract channel (2-c) into off-heap float buffer!
+        val srSourceBgr = if (srInW == inW && srInH == inH) {
+            srcBgr
         } else {
             val work = srWorkRgbMat ?: Mat().also { srWorkRgbMat = it }
-            Imgproc.resize(localRgb, work, Size(srInW.toDouble(), srInH.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+            Imgproc.resize(srcBgr, work, Size(srInW.toDouble(), srInH.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
             work
         }
 
@@ -732,7 +804,7 @@ class OnnxAiInferenceEngine(private val context: Context) {
             val cachedTensor = tileCachedTensorA!!
 
             val inRect = Rect(tile.x, tile.y, tile.width, tile.height)
-            val roi = Mat(srSourceRgb, inRect)
+            val roi = Mat(srSourceBgr, inRect)
             val sig = srTileCache.computeTileSignature(roi)
             var reusedSingle = outResized.cols() == tile.outWidth &&
                 outResized.rows() == tile.outHeight &&
@@ -767,9 +839,9 @@ class OnnxAiInferenceEngine(private val context: Context) {
                 }
 
                 padMat.convertTo(floatHwc, CvType.CV_32FC3, 1.0 / 255.0)
-                // Write NCHW channels directly into off-heap cached OnnxTensor memory (zero FloatArray copy)
+                // Swap BGR -> RGB NCHW channels on extract (zero full-frame cvtColor!)
                 for (c in 0 until 3) {
-                    Core.extractChannel(floatHwc, chIn[c], c)
+                    Core.extractChannel(floatHwc, chIn[2 - c], c)
                 }
                 directBuf.rewind()
 
@@ -792,10 +864,11 @@ class OnnxAiInferenceEngine(private val context: Context) {
             roi.release()
             onTileProgress(1, 1, safeTileSize)
 
-            outResized.convertTo(outRgb8u!!, CvType.CV_8UC3, 255.0)
+            val finalBgr = Mat(safeOutH, safeOutW, CvType.CV_8UC3)
+            outResized.convertTo(finalBgr, CvType.CV_8UC3, 255.0)
             fuseHighResDetailAndDeblur(
-                localRgb = localRgb,
-                targetRgb8u = outRgb8u!!,
+                localBgr = srcBgr,
+                targetBgr8u = finalBgr,
                 inW = inW,
                 inH = inH,
                 srInW = srInW,
@@ -805,7 +878,8 @@ class OnnxAiInferenceEngine(private val context: Context) {
                 aiStrength = aiStrength,
                 detailRecovery = detailRecovery,
                 deblurStrength = deblurStrength,
-                aiSharpening = aiSharpening
+                aiSharpening = aiSharpening,
+                skipPostSharpen = skipPostSharpen
             )
 
             val hitLimit = !reusedSingle && AiSpeedPolicy.shouldEngageLightweightFallback(
@@ -815,8 +889,6 @@ class OnnxAiInferenceEngine(private val context: Context) {
                 modeBudgetFrameMs = modeBudgetFrameMs
             )
 
-            val finalBgr = Mat(safeOutH, safeOutW, CvType.CV_8UC3)
-            Imgproc.cvtColor(outRgb8u!!, finalBgr, Imgproc.COLOR_RGB2BGR)
             return TileProcessOutcome(
                 outputBgr = finalBgr,
                 usedLightweightFallback = hitLimit,
@@ -830,9 +902,9 @@ class OnnxAiInferenceEngine(private val context: Context) {
         val aiBlend = aiStrength.toDouble().coerceIn(0.25, 0.96)
         if (aiBlend < 0.88) {
             if (inW == safeOutW && inH == safeOutH) {
-                localRgb.copyTo(baseRgb8u!!)
+                srcBgr.copyTo(baseRgb8u!!)
             } else {
-                Imgproc.resize(localRgb, baseRgb8u!!, Size(safeOutW.toDouble(), safeOutH.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+                Imgproc.resize(srcBgr, baseRgb8u!!, Size(safeOutW.toDouble(), safeOutH.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
             }
         }
 
@@ -852,7 +924,7 @@ class OnnxAiInferenceEngine(private val context: Context) {
 
         fun prepareSingleTile(tile: AiTilingMath.TileRegion, bufIdx: Int): PreparedTile {
             val inRect = Rect(tile.x, tile.y, tile.width, tile.height)
-            val roi = Mat(srSourceRgb, inRect)
+            val roi = Mat(srSourceBgr, inRect)
             val sig = srTileCache.computeTileSignature(roi)
             val padMat = if (bufIdx == 0) tilePaddedMatA!! else tilePaddedMatB!!
             val floatHwc = if (bufIdx == 0) tileFloatHwcA!! else tileFloatHwcB!!
@@ -882,8 +954,9 @@ class OnnxAiInferenceEngine(private val context: Context) {
             roi.release()
 
             padMat.convertTo(floatHwc, CvType.CV_32FC3, 1.0 / 255.0)
+            // Swap BGR -> RGB NCHW channels on extract (zero full-frame cvtColor!)
             for (c in 0 until 3) {
-                Core.extractChannel(floatHwc, chIn[c], c)
+                Core.extractChannel(floatHwc, chIn[2 - c], c)
             }
             directBuf.rewind()
             return PreparedTile(
@@ -981,19 +1054,16 @@ class OnnxAiInferenceEngine(private val context: Context) {
                 val reason = "Speed budget fallback: ${safeTileSize}px tile ${avgTileMs}ms x ${grid.totalTiles} exceeds ${modeBudgetFrameMs}ms"
                 logger?.warn(reason)
                 nextPrepFuture?.cancel(true)
-                val fallbackSrc = baseRgb8u?.takeIf { aiBlend < 0.88 } ?: localRgb.let {
+                val fallbackSrc = baseRgb8u?.takeIf { aiBlend < 0.88 } ?: srcBgr.let {
                     Imgproc.resize(it, baseRgb8u!!, Size(safeOutW.toDouble(), safeOutH.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
                     baseRgb8u!!
                 }
-                val lw = enhanceFastLightweightCopy(
+                val bgrOut = enhanceFastLightweightCopy(
                     fallbackSrc,
                     sharpnessBoost = fallbackSharpnessBoost.coerceIn(0.08f, 0.45f),
                     contrastBoost = 1.02f,
                     satBoost = 1.01f
                 )
-                val bgrOut = Mat(safeOutH, safeOutW, CvType.CV_8UC3)
-                Imgproc.cvtColor(lw, bgrOut, Imgproc.COLOR_RGB2BGR)
-                lw.release()
                 val label = if (glesGpuAvailable) "GLES 3.1 GPU Fast" else "OpenCV SIMD Fast"
                 return TileProcessOutcome(
                     outputBgr = bgrOut,
@@ -1012,11 +1082,12 @@ class OnnxAiInferenceEngine(private val context: Context) {
         Core.divide(1.0, wMat, invSingle)
         Core.merge(listOf(invSingle, invSingle, invSingle), invThree)
         Core.multiply(accumRgbMat!!, invThree, accumRgbMat!!)
-        accumRgbMat!!.convertTo(outRgb8u!!, CvType.CV_8UC3, 255.0)
+        val finalBgr = Mat(safeOutH, safeOutW, CvType.CV_8UC3)
+        accumRgbMat!!.convertTo(finalBgr, CvType.CV_8UC3, 255.0)
 
         fuseHighResDetailAndDeblur(
-            localRgb = localRgb,
-            targetRgb8u = outRgb8u!!,
+            localBgr = srcBgr,
+            targetBgr8u = finalBgr,
             inW = inW,
             inH = inH,
             srInW = srInW,
@@ -1026,11 +1097,9 @@ class OnnxAiInferenceEngine(private val context: Context) {
             aiStrength = aiStrength,
             detailRecovery = detailRecovery,
             deblurStrength = deblurStrength,
-            aiSharpening = aiSharpening
+            aiSharpening = aiSharpening,
+            skipPostSharpen = skipPostSharpen
         )
-
-        val finalBgr = Mat(safeOutH, safeOutW, CvType.CV_8UC3)
-        Imgproc.cvtColor(outRgb8u!!, finalBgr, Imgproc.COLOR_RGB2BGR)
 
         return TileProcessOutcome(
             outputBgr = finalBgr,
@@ -1049,8 +1118,8 @@ class OnnxAiInferenceEngine(private val context: Context) {
      *    [deblurStrength], and [aiSharpening].
      */
     private fun fuseHighResDetailAndDeblur(
-        localRgb: Mat,
-        targetRgb8u: Mat,
+        localBgr: Mat,
+        targetBgr8u: Mat,
         inW: Int,
         inH: Int,
         srInW: Int,
@@ -1060,42 +1129,48 @@ class OnnxAiInferenceEngine(private val context: Context) {
         aiStrength: Float,
         detailRecovery: Float,
         deblurStrength: Float,
-        aiSharpening: Float
+        aiSharpening: Float,
+        skipPostSharpen: Boolean
     ) {
         val aiBlend = aiStrength.toDouble().coerceIn(0.28, 0.96)
-        val base = baseRgb8u!!
-        if (inW == outW && inH == outH) {
-            localRgb.copyTo(base)
-        } else {
-            Imgproc.resize(localRgb, base, Size(outW.toDouble(), outH.toDouble()), 0.0, 0.0, Imgproc.INTER_CUBIC)
+        val needHighFreq = srInW < (inW * 0.85).toInt()
+        if (aiBlend < 0.88 || needHighFreq) {
+            val base = baseRgb8u!!
+            if (inW == outW && inH == outH) {
+                localBgr.copyTo(base)
+            } else {
+                Imgproc.resize(localBgr, base, Size(outW.toDouble(), outH.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+            }
+
+            if (aiBlend < 0.88) {
+                Core.addWeighted(targetBgr8u, aiBlend, base, 1.0 - aiBlend, 0.0, targetBgr8u)
+            }
+
+            // Inject native high-frequency details whenever SR input was downscaled relative to input
+            if (needHighFreq) {
+                val baseBlur = baseLowBlur8u ?: Mat().also { baseLowBlur8u = it }
+                val highS16 = baseHighDetailS16 ?: Mat().also { baseHighDetailS16 = it }
+                val targetS16 = outRgbS16 ?: Mat().also { outRgbS16 = it }
+                val bS16 = baseS16Tmp ?: Mat().also { baseS16Tmp = it }
+                val blS16 = blurS16Tmp ?: Mat().also { blurS16Tmp = it }
+                Imgproc.GaussianBlur(base, baseBlur, Size(0.0, 0.0), 1.5)
+                base.convertTo(bS16, CvType.CV_16SC3)
+                baseBlur.convertTo(blS16, CvType.CV_16SC3)
+                Core.subtract(bS16, blS16, highS16)
+
+                targetBgr8u.convertTo(targetS16, CvType.CV_16SC3)
+                val hfGain = (0.45 + detailRecovery * 0.55).coerceIn(0.45, 1.05)
+                Core.scaleAdd(highS16, hfGain, targetS16, targetS16)
+                targetS16.convertTo(targetBgr8u, CvType.CV_8UC3)
+            }
         }
 
-        if (aiBlend < 0.88) {
-            Core.addWeighted(targetRgb8u, aiBlend, base, 1.0 - aiBlend, 0.0, targetRgb8u)
-        }
-
-        // Inject native high-frequency details whenever SR input was downscaled relative to input
-        if (srInW < (inW * 0.85).toInt()) {
-            val baseBlur = baseLowBlur8u ?: Mat().also { baseLowBlur8u = it }
-            val highS16 = baseHighDetailS16 ?: Mat().also { baseHighDetailS16 = it }
-            val targetS16 = outRgbS16 ?: Mat().also { outRgbS16 = it }
-            val bS16 = baseS16Tmp ?: Mat().also { baseS16Tmp = it }
-            val blS16 = blurS16Tmp ?: Mat().also { blurS16Tmp = it }
-            Imgproc.GaussianBlur(base, baseBlur, Size(0.0, 0.0), 1.6)
-            base.convertTo(bS16, CvType.CV_16SC3)
-            baseBlur.convertTo(blS16, CvType.CV_16SC3)
-            Core.subtract(bS16, blS16, highS16)
-
-            targetRgb8u.convertTo(targetS16, CvType.CV_16SC3)
-            val hfGain = (0.45 + detailRecovery * 0.55).coerceIn(0.45, 1.05)
-            Core.scaleAdd(highS16, hfGain, targetS16, targetS16)
-            targetS16.convertTo(targetRgb8u, CvType.CV_8UC3)
-        }
-
-        // Apply Halo-Clamped Multi-Scale Deblur + AI Sharpening (activates previously dead params!)
-        val deblurAmt = (deblurStrength * 0.28 + aiSharpening * 0.34).coerceIn(0.06, 0.52)
-        if (deblurAmt > 0.05) {
-            applyHaloClampedSharpen(targetRgb8u, amount = deblurAmt, sigma = if (outW > 1920) 1.35 else 1.05)
+        // Skip CPU halo-clamped sharpen when unified GLES 3.1 compute shader handles sharpening in the same pass
+        if (!skipPostSharpen) {
+            val deblurAmt = (deblurStrength * 0.28 + aiSharpening * 0.34).coerceIn(0.06, 0.52)
+            if (deblurAmt > 0.05) {
+                applyHaloClampedSharpen(targetBgr8u, amount = deblurAmt, sigma = if (outW > 1920) 1.35 else 1.05)
+            }
         }
     }
 
@@ -1153,7 +1228,9 @@ class OnnxAiInferenceEngine(private val context: Context) {
             try {
                 val inputName = current.inputNames.first()
                 inputBuf.rewind()
-                current.run(mapOf(inputName to cachedTensor)).use { results ->
+                srInputMapCache.clear()
+                srInputMapCache[inputName] = cachedTensor
+                current.run(srInputMapCache).use { results ->
                     val outTensor = results[0] as OnnxTensor
                     val outBuf = outTensor.floatBuffer
                     val probe = outBuf.get(0)
@@ -1206,13 +1283,15 @@ class OnnxAiInferenceEngine(private val context: Context) {
         }
         dstOutFloats.rewind()
 
+        // Swap RGB -> BGR channels back directly into outResizedHwc (zero full-frame cvtColor!)
         for (c in 0 until 3) {
             val fullPlane = outWraps[c]
             val srcRegion = if (needCrop) Mat(fullPlane, Rect(0, 0, safeValidW, safeValidH)) else fullPlane
+            val dstChan = smallCh[2 - c]
             if (exactMatch) {
-                srcRegion.copyTo(smallCh[c])
+                srcRegion.copyTo(dstChan)
             } else {
-                Imgproc.resize(srcRegion, smallCh[c], dstSize, 0.0, 0.0, Imgproc.INTER_LINEAR)
+                Imgproc.resize(srcRegion, dstChan, dstSize, 0.0, 0.0, Imgproc.INTER_LINEAR)
             }
             if (needCrop) {
                 srcRegion.release()
@@ -1221,22 +1300,44 @@ class OnnxAiInferenceEngine(private val context: Context) {
         Core.merge(smallCh, outResizedHwc)
     }
 
+    private fun releaseDnCnnBuffersOnly() {
+        for (s in 0 until 2) {
+            runCatching { dncnnCachedInTensors[s]?.close() }
+            dncnnCachedInTensors[s] = null
+            dncnnInMats[s]?.release(); dncnnInMats[s] = null
+            dncnnOutMats[s]?.release(); dncnnOutMats[s] = null
+            dncnnPadMats[s]?.release(); dncnnPadMats[s] = null
+            dncnnInByteBufs[s] = null
+            dncnnInFloatBufs[s] = null
+            dncnnOutByteBufs[s] = null
+            dncnnOutFloatBufs[s] = null
+        }
+        dncnnResidualF?.release(); dncnnResidualF = null
+        dncnnResQ4Mat256?.release(); dncnnResQ4Mat256 = null
+        dncnnAllocTileSize = 0
+    }
+
     private fun ensureDnCnnSlotBuffers(slot: Int) {
+        val activeSize = dncnnTileSize
+        if (dncnnAllocTileSize != activeSize) {
+            releaseDnCnnBuffersOnly()
+            dncnnAllocTileSize = activeSize
+        }
         if (dncnnInByteBufs[slot] == null) {
-            val bytes = dncnnTilePixels * 4
+            val bytes = activeSize * activeSize * 4
             val inByteBuf = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder())
             val outByteBuf = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder())
             dncnnInByteBufs[slot] = inByteBuf
             dncnnInFloatBufs[slot] = inByteBuf.asFloatBuffer()
-            dncnnInMats[slot] = Mat(dncnnTileSize, dncnnTileSize, CvType.CV_32FC1, inByteBuf)
+            dncnnInMats[slot] = Mat(activeSize, activeSize, CvType.CV_32FC1, inByteBuf)
             dncnnOutByteBufs[slot] = outByteBuf
             dncnnOutFloatBufs[slot] = outByteBuf.asFloatBuffer()
-            dncnnOutMats[slot] = Mat(dncnnTileSize, dncnnTileSize, CvType.CV_32FC1, outByteBuf)
-            dncnnPadMats[slot] = Mat(dncnnTileSize, dncnnTileSize, CvType.CV_8UC1)
+            dncnnOutMats[slot] = Mat(activeSize, activeSize, CvType.CV_32FC1, outByteBuf)
+            dncnnPadMats[slot] = Mat(activeSize, activeSize, CvType.CV_8UC1)
         }
         if (dncnnResidualF == null) {
-            dncnnResidualF = Mat(dncnnTileSize, dncnnTileSize, CvType.CV_32FC1)
-            dncnnResQ4Mat256 = Mat(dncnnTileSize, dncnnTileSize, CvType.CV_16SC1)
+            dncnnResidualF = Mat(activeSize, activeSize, CvType.CV_32FC1)
+            dncnnResQ4Mat256 = Mat(activeSize, activeSize, CvType.CV_16SC1)
         }
     }
 

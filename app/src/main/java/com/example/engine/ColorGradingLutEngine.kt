@@ -94,7 +94,8 @@ data class FrameColorStats(
     val meanCb: Float,
     val shadesOfGrayR: Float,
     val shadesOfGrayG: Float,
-    val shadesOfGrayB: Float
+    val shadesOfGrayB: Float,
+    val minLuma: Float = 0f
 )
 
 /**
@@ -634,9 +635,9 @@ class ColorGradingLutEngine {
         )
     }
 
-    private fun measureProxyStats(srcBgr: Mat): FrameColorStats {
+    fun measureProxyStats(srcBgr: Mat): FrameColorStats {
         if (srcBgr.empty()) {
-            return FrameColorStats(128f, 0.1f, 0.02f, 90f, 45f, 128f, 128f, 128f, 128f, 128f)
+            return FrameColorStats(128f, 0.1f, 0.02f, 90f, 45f, 128f, 128f, 128f, 128f, 128f, 0f)
         }
         val proxy = proxyMat ?: Mat().also { proxyMat = it }
         Imgproc.resize(srcBgr, proxy, Size(48.0, 48.0), 0.0, 0.0, Imgproc.INTER_LINEAR)
@@ -647,6 +648,7 @@ class ColorGradingLutEngine {
 
         var sumY = 0.0
         var sumY2 = 0.0
+        var minY = 255.0
         var sumSat = 0.0
         var sumCr = 0.0
         var sumCb = 0.0
@@ -664,6 +666,7 @@ class ColorGradingLutEngine {
             val r = (proxyBytes[p++].toInt() and 0xFF) / 255.0
 
             val y = (0.299 * r + 0.587 * g + 0.114 * b) * 255.0
+            if (y < minY) minY = y
             sumY += y
             sumY2 += y * y
             if (y < 36.0) darkCount++
@@ -704,7 +707,8 @@ class ColorGradingLutEngine {
             meanCb = (sumCb * inv).toFloat(),
             shadesOfGrayR = ((sogR6 * inv).pow(sixth) * 255.0).toFloat(),
             shadesOfGrayG = ((sogG6 * inv).pow(sixth) * 255.0).toFloat(),
-            shadesOfGrayB = ((sogB6 * inv).pow(sixth) * 255.0).toFloat()
+            shadesOfGrayB = ((sogB6 * inv).pow(sixth) * 255.0).toFloat(),
+            minLuma = minY.toFloat()
         )
     }
 

@@ -44,21 +44,23 @@ class OpenCvFrameProcessor(
     // Duplicate-frame & scene-cut detector (48x48 thumbnail MAD)
     private val frameMotionProbe = StaticTileReuseCache()
     private var consecutiveDuplicateReuses: Int = 0
-    private var prevEnhancedRgbaMat: Mat? = null
 
     // Persistent temporal & reusable scratch Mats (eliminates per-frame native heap churn)
     private var workMatScratch: Mat? = null
-    private var prevDenoisedFrame: Mat? = null
+    private var prevTemporalFrame: Mat? = null
     private var prevLumaMean: Double? = null
     private var reusableRgbaMat: Mat? = null
     private var ycrcbScratch: Mat? = null
-    private var chromaDenoiseScratch: Mat? = null
+    private var chromaSmallA: Mat? = null
+    private var chromaSmallB: Mat? = null
+    private var lumaSmallScratch: Mat? = null
+    private var lumaSmallClahe: Mat? = null
+    private var lumaUpScratch: Mat? = null
     private var diffScratch: Mat? = null
     private var grayDiffScratch: Mat? = null
     private var staticMaskScratch: Mat? = null
     private var blendScratch: Mat? = null
     private var blurScratch: Mat? = null
-    private var claheOutScratch: Mat? = null
     private var cachedClahe: CLAHE? = null
     private var cachedClaheClip: Double = -1.0
     private var alignedScratch: Mat? = null
@@ -82,19 +84,21 @@ class OpenCvFrameProcessor(
     fun resetTemporalState() {
         frameMotionProbe.reset()
         consecutiveDuplicateReuses = 0
-        prevEnhancedRgbaMat?.release(); prevEnhancedRgbaMat = null
         workMatScratch?.release(); workMatScratch = null
-        prevDenoisedFrame?.release(); prevDenoisedFrame = null
+        prevTemporalFrame?.release(); prevTemporalFrame = null
         prevLumaMean = null
         reusableRgbaMat?.release(); reusableRgbaMat = null
         ycrcbScratch?.release(); ycrcbScratch = null
-        chromaDenoiseScratch?.release(); chromaDenoiseScratch = null
+        chromaSmallA?.release(); chromaSmallA = null
+        chromaSmallB?.release(); chromaSmallB = null
+        lumaSmallScratch?.release(); lumaSmallScratch = null
+        lumaSmallClahe?.release(); lumaSmallClahe = null
+        lumaUpScratch?.release(); lumaUpScratch = null
         diffScratch?.release(); diffScratch = null
         grayDiffScratch?.release(); grayDiffScratch = null
         staticMaskScratch?.release(); staticMaskScratch = null
         blendScratch?.release(); blendScratch = null
         blurScratch?.release(); blurScratch = null
-        claheOutScratch?.release(); claheOutScratch = null
         cachedClahe = null
         cachedClaheClip = -1.0
         alignedScratch?.release(); alignedScratch = null
@@ -161,28 +165,19 @@ class OpenCvFrameProcessor(
             outDims.tilesPerFrame > 0 &&
             outDims.aiTileSize > 0 &&
             (speedDecision?.runNeuralSrNow ?: true)
-        // Enable unified single-pass GLES 3.1 3D LUT color grading shader on ALL modes (both SR and non-SR)
         val useSinglePassGpuColorShader = onnxEngine.isGlesGpuReady
-
-        var shaderHandledInPlace = false
+        val proxyStats = if (runHeavyCpuPreFilters) colorLutEngine.measureProxyStats(activeMat) else null
 
         try {
-            // 1. Temporal Micro-Jitter Stabilization & Motion-Masked Denoise
-            if (params.enableSmoothness && !isSceneCut) {
-                motionEngine.stabilizeTemporalMicroJitter(activeMat, params.motionSmoothStrength, isSceneCut)
-            }
-            if (runHeavyCpuPreFilters && params.denoiseStrength >= 0.45f) {
-                if (!isSceneCut) {
-                    applyTemporalMotionStabilizedDenoise(activeMat, params.denoiseStrength)
-                } else {
-                    val prev = prevDenoisedFrame
-                    if (prev == null || prev.cols() != activeMat.cols() || prev.rows() != activeMat.rows()) {
-                        prevDenoisedFrame?.release()
-                        prevDenoisedFrame = activeMat.clone()
-                    } else {
-                        activeMat.copyTo(prev)
-                    }
-                }
+            // 1. Single merged motion-masked temporal micro-jitter + denoise pass (eliminates duplicate full-frame absdiff/blend)
+            val wantJitter = params.enableSmoothness && params.motionSmoothStrength >= 0.05f
+            val wantTemporalDenoise = runHeavyCpuPreFilters && params.denoiseStrength >= 0.45f
+            if (wantJitter || wantTemporalDenoise) {
+                val jitterAlpha = if (wantJitter) (params.motionSmoothStrength.toDouble() * 0.24).coerceIn(0.05, 0.20) else 0.0
+                val denoiseAlpha = if (wantTemporalDenoise) (0.06 + params.denoiseStrength * 0.12).coerceIn(0.06, 0.18) else 0.0
+                val combinedAlpha = maxOf(jitterAlpha, denoiseAlpha)
+                val diffThreshold = if (wantTemporalDenoise) 13.0 else 9.0
+                applyMergedTemporalStabilizeAndDenoise(activeMat, combinedAlpha, diffThreshold, isSceneCut)
             }
 
             // 2. Single-Pass Fused YCrCb Mastering: White Balance + Mandatory Every-Frame DnCNN (Y) + Tone LUT (Y) + Skin-Protected Vibrance (Cr/Cb)
@@ -193,6 +188,7 @@ class OpenCvFrameProcessor(
             val ycrcbOutcome = applyFusedYCrCbMastering(
                 bgr = activeMat,
                 params = params,
+                proxyStats = proxyStats,
                 isSceneCut = isSceneCut,
                 allowDnCnn = allowDnCnnNow,
                 runHeavyFilters = runHeavyCpuPreFilters,
@@ -227,6 +223,7 @@ class OpenCvFrameProcessor(
                     fallbackSharpnessBoost = params.sharpnessAmount,
                     isSceneCut = isSceneCut,
                     modeBudgetFrameMs = modeBudgetFrameMs,
+                    skipPostSharpen = useSinglePassGpuColorShader,
                     isCancelled = isCancelled,
                     logger = logger,
                     onTileProgress = onUpscaleTileProgress
@@ -272,14 +269,8 @@ class OpenCvFrameProcessor(
                 activeMat = aligned
             }
 
-            val rgbaMat = reusableRgbaMat?.takeIf { it.cols() == activeMat.cols() && it.rows() == activeMat.rows() }
-                ?: Mat(activeMat.rows(), activeMat.cols(), CvType.CV_8UC4).also {
-                    reusableRgbaMat?.release()
-                    reusableRgbaMat = it
-                }
-            Imgproc.cvtColor(activeMat, rgbaMat, Imgproc.COLOR_BGR2RGBA)
-
-            // Zero-conversion single-pass GPU compute shader (CAT16 WB + 4-basis 33^3 3D LUT + skin shield + IGN dither)
+            // Zero-copy single-pass GPU compute shader (CAT16 WB + 4-basis 33^3 3D LUT + skin shield + IGN dither)
+            var wroteToBitmap = false
             if (useSinglePassGpuColorShader) {
                 val sharpness = if (shouldRunNeuralSr) {
                     (params.sharpnessAmount * 0.30f + params.edgeEnhancementAmount * 0.25f).coerceIn(0.05f, 0.28f)
@@ -294,33 +285,34 @@ class OpenCvFrameProcessor(
                     frameIndex = frameIndex,
                     isSceneCut = isSceneCut
                 )
-                val gpuOk = onnxEngine.gpuProcessor.enhanceRgbaInPlace(
-                    rgba = rgbaMat,
-                    sharpness = sharpness,
-                    contrast = gradeUniforms.contrast,
-                    saturation = gradeUniforms.saturation,
-                    vibrance = gradeUniforms.vibrance,
-                    brightnessShift = params.brightnessShift,
-                    wbR = params.wbGainR,
-                    wbB = params.wbGainB,
-                    highlightCompress = gradeUniforms.highlightCompress,
-                    gradeUniforms = gradeUniforms
-                )
-                shaderHandledInPlace = gpuOk
-                if (!gpuOk) {
+                val w = activeMat.cols()
+                val h = activeMat.rows()
+                val inGpuRgba = onnxEngine.gpuProcessor.getReusableInputRgbaMat(w, h)
+                if (inGpuRgba != null) {
+                    Imgproc.cvtColor(activeMat, inGpuRgba, Imgproc.COLOR_BGR2RGBA)
+                    wroteToBitmap = onnxEngine.gpuProcessor.enhanceBoundInputToBitmap(
+                        w = w,
+                        h = h,
+                        outBitmap = reusableOutBitmap,
+                        gradeUniforms = gradeUniforms
+                    )
+                }
+                if (!wroteToBitmap) {
                     // CPU safety fallback if GLES failed mid-frame
                     colorEngine.applyFastColorEnhancementBgr(activeMat, params, applyToneLut = true)
                     applyFastUnsharpMask(activeMat, sharpness, params.edgeEnhancementAmount)
-                    Imgproc.cvtColor(activeMat, rgbaMat, Imgproc.COLOR_BGR2RGBA)
                 }
             }
 
-            Utils.matToBitmap(rgbaMat, reusableOutBitmap)
-
-            // Zero-copy buffer swap instead of cloning/copying 4K RGBA bytes every frame
-            val oldPrev = prevEnhancedRgbaMat
-            prevEnhancedRgbaMat = rgbaMat
-            reusableRgbaMat = oldPrev
+            if (!wroteToBitmap) {
+                val rgbaMat = reusableRgbaMat?.takeIf { it.cols() == activeMat.cols() && it.rows() == activeMat.rows() }
+                    ?: Mat(activeMat.rows(), activeMat.cols(), CvType.CV_8UC4).also {
+                        reusableRgbaMat?.release()
+                        reusableRgbaMat = it
+                    }
+                Imgproc.cvtColor(activeMat, rgbaMat, Imgproc.COLOR_BGR2RGBA)
+                Utils.matToBitmap(rgbaMat, reusableOutBitmap)
+            }
         } finally {
             ownedAiMat?.release()
         }
@@ -338,11 +330,16 @@ class OpenCvFrameProcessor(
         )
     }
 
-    private fun applyTemporalMotionStabilizedDenoise(bgr: Mat, strength: Float) {
-        val prev = prevDenoisedFrame
-        if (prev == null || prev.cols() != bgr.cols() || prev.rows() != bgr.rows()) {
-            prevDenoisedFrame?.release()
-            prevDenoisedFrame = bgr.clone()
+    private fun applyMergedTemporalStabilizeAndDenoise(
+        bgr: Mat,
+        alpha: Double,
+        diffThreshold: Double,
+        isSceneCut: Boolean
+    ) {
+        val prev = prevTemporalFrame
+        if (isSceneCut || prev == null || prev.cols() != bgr.cols() || prev.rows() != bgr.rows()) {
+            prevTemporalFrame?.release()
+            prevTemporalFrame = bgr.clone()
             return
         }
 
@@ -353,8 +350,7 @@ class OpenCvFrameProcessor(
 
         Core.absdiff(bgr, prev, diff)
         Imgproc.cvtColor(diff, grayDiff, Imgproc.COLOR_BGR2GRAY)
-        Imgproc.threshold(grayDiff, staticMask, 14.0, 255.0, Imgproc.THRESH_BINARY_INV)
-        val alpha = (0.06 + strength * 0.12).coerceIn(0.06, 0.18)
+        Imgproc.threshold(grayDiff, staticMask, diffThreshold, 255.0, Imgproc.THRESH_BINARY_INV)
         Core.addWeighted(bgr, 1.0 - alpha, prev, alpha, 0.0, blended)
         blended.copyTo(bgr, staticMask)
         bgr.copyTo(prev)
@@ -369,6 +365,7 @@ class OpenCvFrameProcessor(
     private fun applyFusedYCrCbMastering(
         bgr: Mat,
         params: AdaptiveAdjustmentParams,
+        proxyStats: FrameColorStats?,
         isSceneCut: Boolean,
         allowDnCnn: Boolean,
         runHeavyFilters: Boolean,
@@ -427,17 +424,29 @@ class OpenCvFrameProcessor(
             stageNotified = true
 
             if (runHeavyFilters) {
+                val fw = yChan.cols()
+                val fh = yChan.rows()
+                val hw = maxOf(fw / 2, 8)
+                val hh = maxOf(fh / 2, 8)
+                val halfSize = Size(hw.toDouble(), hh.toDouble())
+                val fullSize = Size(fw.toDouble(), fh.toDouble())
+
                 if (params.deblockingStrength > 0.28f) {
-                    // Edge-preserving bilateral chroma smoothing avoids color bleeding vs destructive medianBlur
-                    val chromaTmp = chromaDenoiseScratch ?: Mat().also { chromaDenoiseScratch = it }
-                    Imgproc.bilateralFilter(channels[1], chromaTmp, 5, 18.0, 12.0)
-                    chromaTmp.copyTo(channels[1])
-                    Imgproc.bilateralFilter(channels[2], chromaTmp, 5, 18.0, 12.0)
-                    chromaTmp.copyTo(channels[2])
+                    // Half-res (4:2:0 native!) edge-preserving bilateral chroma deblocking: ~4x faster on CPU
+                    val cSmallA = chromaSmallA ?: Mat().also { chromaSmallA = it }
+                    val cSmallB = chromaSmallB ?: Mat().also { chromaSmallB = it }
+                    Imgproc.resize(channels[1], cSmallA, halfSize, 0.0, 0.0, Imgproc.INTER_LINEAR)
+                    Imgproc.bilateralFilter(cSmallA, cSmallB, 5, 18.0, 10.0)
+                    Imgproc.resize(cSmallB, channels[1], fullSize, 0.0, 0.0, Imgproc.INTER_LINEAR)
+
+                    Imgproc.resize(channels[2], cSmallA, halfSize, 0.0, 0.0, Imgproc.INTER_LINEAR)
+                    Imgproc.bilateralFilter(cSmallA, cSmallB, 5, 18.0, 10.0)
+                    Imgproc.resize(cSmallB, channels[2], fullSize, 0.0, 0.0, Imgproc.INTER_LINEAR)
                 }
 
                 if (params.dehazingStrength > 0.02f) {
-                    val minVal = Core.minMaxLoc(yChan).minVal
+                    // Reuse 48x48 proxy minLuma instead of scanning 2M+ pixels with Core.minMaxLoc
+                    val minVal = proxyStats?.minLuma?.toDouble() ?: Core.minMaxLoc(yChan).minVal
                     val blackLift = (minVal * params.dehazingStrength * 0.40).coerceIn(0.0, 8.0)
                     if (blackLift > 0.5) {
                         val scale = 255.0 / (255.0 - blackLift)
@@ -445,11 +454,17 @@ class OpenCvFrameProcessor(
                     }
                 }
 
-                if (params.claheClipLimit > 0.22) {
+                // Only run CLAHE when frame actually has low/flat contrast, and run it at half-res (~4x faster)
+                val needsClahe = params.claheClipLimit > 0.22 && (proxyStats == null || proxyStats.contrastStd < 52f)
+                if (needsClahe) {
                     val clahe = getOrCreateClahe(params.claheClipLimit)
-                    val claheOut = claheOutScratch ?: Mat().also { claheOutScratch = it }
-                    clahe.apply(yChan, claheOut)
-                    Core.addWeighted(claheOut, 0.16, yChan, 0.84, 0.0, yChan)
+                    val lSmall = lumaSmallScratch ?: Mat().also { lumaSmallScratch = it }
+                    val lClahe = lumaSmallClahe ?: Mat().also { lumaSmallClahe = it }
+                    val lUp = lumaUpScratch ?: Mat().also { lumaUpScratch = it }
+                    Imgproc.resize(yChan, lSmall, halfSize, 0.0, 0.0, Imgproc.INTER_LINEAR)
+                    clahe.apply(lSmall, lClahe)
+                    Imgproc.resize(lClahe, lUp, fullSize, 0.0, 0.0, Imgproc.INTER_LINEAR)
+                    Core.addWeighted(lUp, 0.16, yChan, 0.84, 0.0, yChan)
                 }
             }
 
@@ -463,7 +478,8 @@ class OpenCvFrameProcessor(
             }
 
             if (runHeavyFilters && params.flickerReductionAlpha > 0.01f) {
-                val currentMean = Core.mean(yChan).`val`[0]
+                // Reuse 48x48 proxy channel means instead of 3 full-frame Core.mean() scans
+                val currentMean = proxyStats?.avgLuma?.toDouble() ?: Core.mean(yChan).`val`[0]
                 val prev = prevLumaMean
                 if (prev == null || isSceneCut) {
                     prevLumaMean = currentMean
@@ -475,9 +491,8 @@ class OpenCvFrameProcessor(
                     }
                     prevLumaMean = targetMean
                 }
-                // Temporal chroma mean stabilization (Cr/Cb) prevents subtle warm/cool flicker across frames
-                val crMean = Core.mean(channels[1]).`val`[0]
-                val cbMean = Core.mean(channels[2]).`val`[0]
+                val crMean = proxyStats?.meanCr?.toDouble() ?: Core.mean(channels[1]).`val`[0]
+                val cbMean = proxyStats?.meanCb?.toDouble() ?: Core.mean(channels[2]).`val`[0]
                 val (smoothCr, smoothCb) = colorLutEngine.smoothChromaMeans(crMean, cbMean, isSceneCut)
                 val deltaCr = (smoothCr - crMean).coerceIn(-2.5, 2.5)
                 val deltaCb = (smoothCb - cbMean).coerceIn(-2.5, 2.5)

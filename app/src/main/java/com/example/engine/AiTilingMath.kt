@@ -421,7 +421,7 @@ class SpeedBudgetGovernor(
     val currentKeyframeInterval: Int get() = aiKeyframeInterval
 
     fun allowInterpolationByBaseline(): Boolean {
-        return currentTier != SpeedExecutionTier.GPU_SHADER_FAST_PASS || targetMsPerFrame >= 45.0
+        return currentTier == SpeedExecutionTier.FULL_NEURAL_PER_FRAME
     }
 
     fun decisionForFrame(frameIndex: Int, isSceneCut: Boolean, forceLightweight: Boolean): FrameSpeedDecision {

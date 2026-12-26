@@ -107,13 +107,13 @@ class AdaptiveHardwareAccelerator(
             AdaptiveHardwareSelector.selectPlanForModel(ModelKind.REAL_ESRGAN, emptyList()) to emptyList()
         }
 
-        // 2. DnCNN [1, 1, 256, 256]
+        // 2. DnCNN [1, 1, 128, 128] (dynamic spatial shape -> fast calibration, 4x lighter than 256px)
         val dncnnResult = if (dncnnFile.exists() && dncnnFile.length() > 0L) {
             benchmarkOnnxModelCandidates(
                 modelKind = ModelKind.DNCNN,
                 modelFile = dncnnFile,
-                tileInputShape = longArrayOf(1L, 1L, 256L, 256L),
-                minExpectedOutputElems = 256 * 256,
+                tileInputShape = longArrayOf(1L, 1L, 128L, 128L),
+                minExpectedOutputElems = 128 * 128,
                 probe = probe,
                 availableProviders = availableProviders,
                 threadCandidates = threadCandidates,
@@ -240,7 +240,7 @@ class AdaptiveHardwareAccelerator(
                 shape = tileInputShape,
                 minOutputElems = minExpectedOutputElems,
                 referenceSamples = cpuRefSamples,
-                timeoutSec = 8L,
+                timeoutSec = 4L,
                 logger = logger
             )
             if (eval.bench.verifiedFullOffload && eval.bench.numericalParityOk && backendId.kind == AcceleratorKind.CPU && cpuRefSamples == null) {
@@ -294,7 +294,9 @@ class AdaptiveHardwareAccelerator(
             val hwHelperThreads = probe.cpuTopology.bigCoreCount.coerceIn(2, 4)
             if (probe.nnapiGpuDetected) list.add(BackendCandidateId.NNAPI_GPU to hwHelperThreads)
             if (probe.nnapiNpuDetected) list.add(BackendCandidateId.NNAPI_NPU to hwHelperThreads)
-            list.add(BackendCandidateId.NNAPI_AUTO to hwHelperThreads)
+            if (!probe.nnapiGpuDetected && !probe.nnapiNpuDetected) {
+                list.add(BackendCandidateId.NNAPI_AUTO to hwHelperThreads)
+            }
         }
         return list
     }
@@ -308,7 +310,7 @@ class AdaptiveHardwareAccelerator(
     ): OrtSession? {
         val isXnnpackCpu = backendId == BackendCandidateId.ORT_XNNPACK_BIG ||
             backendId == BackendCandidateId.ORT_XNNPACK_ALL
-        val cacheFile = if (isXnnpackCpu && modelKind != ModelKind.DNCNN) {
+        val cacheFile = if (isXnnpackCpu) {
             File(ortCacheDir, "${modelKind.id.lowercase()}_${backendId.name.lowercase()}_t${threads}_v${resolveAppVersionCode()}.ort").also {
                 if (it.exists() && it.length() == 0L) it.delete()
             }
@@ -566,6 +568,6 @@ class AdaptiveHardwareAccelerator(
 
     companion object {
         private const val PREFS_NAME = "clearkit_adaptive_hw_cache"
-        private const val KEY_HW_PROFILE_JSON = "hw_profile_v1"
+        private const val KEY_HW_PROFILE_JSON = "hw_profile_v2"
     }
 }

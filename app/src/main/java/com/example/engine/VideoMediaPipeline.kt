@@ -805,6 +805,7 @@ class VideoMediaPipeline(
                 outputBitmapA?.recycle()
                 outputBitmapB?.recycle()
                 frameProcessor.resetTemporalState()
+                onnxEngine.gpuProcessor.detachThreadContext()
                 onnxEngine.releaseWorkBuffers()
                 workDir.deleteRecursively()
             }

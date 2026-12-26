@@ -232,8 +232,8 @@ object MotionSmoothMath {
 class MotionSmoothnessEngine {
 
     private var disFlow: DISOpticalFlow? = null
-    private var prevGrayFullTmp: Mat? = null
-    private var nextGrayFullTmp: Mat? = null
+    private var prevBgrSmall: Mat? = null
+    private var nextBgrSmall: Mat? = null
     private var prevGraySmall: Mat? = null
     private var nextGraySmall: Mat? = null
     private var flowSmall: Mat? = null
@@ -246,7 +246,7 @@ class MotionSmoothnessEngine {
     private var baseGridY: Mat? = null
     private var gridW: Int = 0
     private var gridH: Int = 0
-    private var flowCh = ArrayList<Mat>(2)
+    private val flowCh = ArrayList<Mat>(2)
     private var jitterPrevFrame: Mat? = null
     private var jitterDiff: Mat? = null
     private var jitterGrayDiff: Mat? = null
@@ -293,12 +293,14 @@ class MotionSmoothnessEngine {
             val fSmall = flowSmall ?: Mat().also { flowSmall = it }
             val fFull = flowFull ?: Mat().also { flowFull = it }
 
-            val pGrayTmp = prevGrayFullTmp ?: Mat().also { prevGrayFullTmp = it }
-            val nGrayTmp = nextGrayFullTmp ?: Mat().also { nextGrayFullTmp = it }
-            Imgproc.cvtColor(prevBgr, pGrayTmp, Imgproc.COLOR_BGR2GRAY)
-            Imgproc.cvtColor(nextBgr, nGrayTmp, Imgproc.COLOR_BGR2GRAY)
-            Imgproc.resize(pGrayTmp, g0, Size(fw.toDouble(), fh.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
-            Imgproc.resize(nGrayTmp, g1, Size(fw.toDouble(), fh.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+            // Resize down to <= 192px FIRST, then convert BGR->GRAY (~50x fewer pixels converted at 1080p)
+            val flowSz = Size(fw.toDouble(), fh.toDouble())
+            val pBgrSm = prevBgrSmall ?: Mat().also { prevBgrSmall = it }
+            val nBgrSm = nextBgrSmall ?: Mat().also { nextBgrSmall = it }
+            Imgproc.resize(prevBgr, pBgrSm, flowSz, 0.0, 0.0, Imgproc.INTER_AREA)
+            Imgproc.resize(nextBgr, nBgrSm, flowSz, 0.0, 0.0, Imgproc.INTER_AREA)
+            Imgproc.cvtColor(pBgrSm, g0, Imgproc.COLOR_BGR2GRAY)
+            Imgproc.cvtColor(nBgrSm, g1, Imgproc.COLOR_BGR2GRAY)
 
             val dis = getOrCreateDis()
             if (dis != null) {
@@ -310,8 +312,12 @@ class MotionSmoothnessEngine {
             Imgproc.resize(fSmall, fFull, Size(w.toDouble(), h.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
             ensureIdentityGrids(w, h)
 
-            flowCh.forEach { it.release() }
-            flowCh.clear()
+            if (flowCh.size != 2) {
+                flowCh.forEach { it.release() }
+                flowCh.clear()
+                flowCh.add(Mat())
+                flowCh.add(Mat())
+            }
             Core.split(fFull, flowCh)
 
             val scaleFlowX = w.toDouble() / fw.toDouble()
@@ -397,8 +403,8 @@ class MotionSmoothnessEngine {
     }
 
     fun release() {
-        prevGrayFullTmp?.release(); prevGrayFullTmp = null
-        nextGrayFullTmp?.release(); nextGrayFullTmp = null
+        prevBgrSmall?.release(); prevBgrSmall = null
+        nextBgrSmall?.release(); nextBgrSmall = null
         prevGraySmall?.release(); prevGraySmall = null
         nextGraySmall?.release(); nextGraySmall = null
         flowSmall?.release(); flowSmall = null
