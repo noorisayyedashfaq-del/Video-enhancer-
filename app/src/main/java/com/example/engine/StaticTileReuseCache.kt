@@ -8,8 +8,7 @@ import org.opencv.imgproc.Imgproc
 import kotlin.math.abs
 
 /**
- * Pure motion-gating math for zero-quality-loss Static Tile Temporal Reuse and
- * Keyframe Face Detection Scheduling.
+ * Pure motion-gating math for zero-quality-loss Static Tile Temporal Reuse.
  *
  * Preserves 100% full HD, HD+, FHD, and 2K neural detail: only reuses an already-computed
  * AI output tile when the underlying visual patch is genuinely static across frames,
@@ -20,7 +19,6 @@ object TemporalReusePolicy {
     const val TILE_STATIC_MAD_THRESHOLD = 1.85f
     const val SCENE_CUT_MAD_THRESHOLD = 8.50f
     const val MAX_CONSECUTIVE_REUSES = 3
-    const val FACE_KEYFRAME_INTERVAL = 12
 
     fun computeMeanAbsDiff(a: ByteArray, b: ByteArray): Float {
         if (a.isEmpty() || a.size != b.size) return 255f
@@ -52,17 +50,6 @@ object TemporalReusePolicy {
         if (!hasCachedFrame) return false
         if (consecutiveDuplicateReuses >= MAX_CONSECUTIVE_REUSES) return false
         return frameMad < FRAME_DUPLICATE_MAD_THRESHOLD
-    }
-
-    fun shouldRunFullFaceDetection(
-        frameIndex: Int,
-        frameMad: Float,
-        hasPreviousBoxes: Boolean
-    ): Boolean {
-        if (frameIndex <= 0) return true
-        if (frameMad >= SCENE_CUT_MAD_THRESHOLD) return true
-        if (!hasPreviousBoxes) return frameIndex % FACE_KEYFRAME_INTERVAL == 0
-        return frameIndex % FACE_KEYFRAME_INTERVAL == 0
     }
 }
 

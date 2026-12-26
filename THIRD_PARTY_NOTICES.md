@@ -35,7 +35,7 @@ All bundled models reside under `app/src/main/assets/ai_models/`.
 | --- | --- | --- | --- | --- | --- |
 | **DnCNN** (`dncnn_25.pth` / KAIR `v1.0`) | `app/src/main/assets/ai_models/denoise/dncnn.onnx` (`a27a3212f4583c19441b538820e5c00523cd080934fb289d0db2e9972d54d588`)<br>`app/src/main/assets/ai_models/denoise/metadata.json` (`63849d7c4b43b2d0b8ad0d7188e6d3879e674bc1872e6eb15294292f8d336235`) | Kai Zhang (`Copyright (c) 2019 Kai Zhang`) | `https://github.com/cszn/KAIR` (`v1.0/dncnn_25.pth`, SHA-256 `0451a70de9b672ae037270498fbb1c17a1c1c4403785df586ff65df5b858e5b0`) | **MIT License** *(Exported locally from KAIR `dncnn_25.pth` (MIT), no Qualcomm AI Hub artifact used; 34/34 FP32 tensors verified)* | **Yes** — Commercial & closed-source distribution permitted under MIT License; retain copyright and MIT notice. |
 | **Real-ESRGAN** (`realesr-general-x4v3`, `v0.2.5.0`) | `app/src/main/assets/ai_models/realesrgan/realesr_general_x4v3.onnx` (`3b55a4d0ce37e1812d5306911890cd0b1f174a4adcb7bdd4ed6a6f6318b14be1`) | Xintao Wang (`Copyright (c) 2021, Xintao Wang`) | `https://github.com/xinntao/Real-ESRGAN` (`v0.2.5.0/realesr-general-x4v3.pth`, SHA-256 `8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292`) | **BSD 3-Clause License** *(101/101 tensors, `1,213,296` params verified against FP16 + `1e-7` clamp)* | **Yes** — Commercial and closed-source distribution permitted; must retain copyright notice, 3 conditions, disclaimer, and no-endorsement clause. |
-| **YuNet Face Detection** (`2023mar`) | `app/src/main/assets/ai_models/face_enhancement/face_detection_yunet_2023mar.onnx` (`8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`) | Shiqi Yu, Wei Wu, Hanyang Peng (`Copyright (c) 2020 Shiqi Yu`; upstream `Copyright (c) 2022-2026, Shiqi Yu`) | `https://github.com/opencv/opencv_zoo` (`models/face_detection_yunet`); training source `https://github.com/ShiqiYu/libfacedetection.train` | **MIT License** (`opencv_zoo/models/face_detection_yunet/LICENSE`);<br>Repo root `opencv_zoo`: **Apache-2.0**;<br>Upstream `libfacedetection.train`: **BSD 3-Clause License** | **Yes** — Commercial and closed-source distribution permitted under MIT / BSD-3-Clause / Apache-2.0; retain MIT + BSD-3-Clause notices and disclaimers. |
+| **ClearKit Adaptive 3D LUT Color Engine** *(First-Party)* | `app/src/main/java/com/example/engine/ColorGradingLutEngine.kt`, `GlesGpuImageProcessor.kt` (no external weights or dataset files) | ClearKit (First-Party Implementation) | Internal codebase (zero third-party pretrained weights) | **Proprietary / First-Party** (uses standard IEC 61966-2-1 sRGB & published CAT16 colorimetry math) | **Yes** — 100% first-party, zero third-party license or dataset burden. |
 
 ---
 
@@ -43,7 +43,7 @@ All bundled models reside under `app/src/main/assets/ai_models/`.
 
 | Component & Version | Artifacts / Usage | Original Developer / Copyright Holder | Official Source Repository | Verified License | Commercial & Closed-Source Distribution |
 | --- | --- | --- | --- | --- | --- |
-| **Microsoft ONNX Runtime for Android** (`1.20.0`) | `com.microsoft.onnxruntime:onnxruntime-android:1.20.0`, `libonnxruntime.so`, `libonnxruntime4j_jni.so` (used in `OnnxAiInferenceEngine.kt`, `YuNetOnnxRunner.kt`) | Microsoft Corporation (`Copyright (c) Microsoft Corporation`) | `https://github.com/microsoft/onnxruntime` (`https://microsoft.github.io/onnxruntime/`) | **MIT License** + `ThirdPartyNotices.txt` | **Yes** — Closed-source allowed; must include MIT notice and applicable `ThirdPartyNotices.txt` attributions (note **Eigen MPL-2.0** below). |
+| **Microsoft ONNX Runtime for Android** (`1.20.0`) | `com.microsoft.onnxruntime:onnxruntime-android:1.20.0`, `libonnxruntime.so`, `libonnxruntime4j_jni.so` (used in `OnnxAiInferenceEngine.kt`) | Microsoft Corporation (`Copyright (c) Microsoft Corporation`) | `https://github.com/microsoft/onnxruntime` (`https://microsoft.github.io/onnxruntime/`) | **MIT License** + `ThirdPartyNotices.txt` | **Yes** — Closed-source allowed; must include MIT notice and applicable `ThirdPartyNotices.txt` attributions (note **Eigen MPL-2.0** below). |
 | **Android NNAPI (OS Runtime)** | `libneuralnetworks.so` (`NEEDED` in `libonnxruntime.so`, dynamically provided by Android OS) | Google LLC / Android Open Source Project | `https://developer.android.com/ndk/guides/neuralnetworks` | Android Platform / **Apache-2.0** & **Android SDK License** | **Yes** — System-provided runtime; not bundled in APK. |
 
 ### Verified Statically Linked C/C++ Subcomponents Inside `libonnxruntime.so` (`onnxruntime-android:1.20.0`)
@@ -735,7 +735,6 @@ THE SOFTWARE.
 
 Applies to:
 - **KAIR / DnCNN (`dncnn.onnx`)** — `Copyright (c) 2019 Kai Zhang` *(Exported locally from KAIR `dncnn_25.pth` (MIT), no Qualcomm AI Hub artifact used.)*
-- **YuNet (`face_detection_yunet_2023mar.onnx`, `opencv_zoo/models/face_detection_yunet/LICENSE`)** — `Copyright (c) 2020 Shiqi Yu` *(Upstream `libfacedetection.train` is BSD 3-Clause; see §8.4.)*
 - **Microsoft ONNX Runtime (`com.microsoft.onnxruntime:onnxruntime-android:1.20.0`)** — `Copyright (c) Microsoft Corporation`
 - **Checker Framework (`org.checkerframework:checker-qual:3.43.0`)** — `Copyright 2004-present by the Checker Framework developers`
 - **Animal Sniffer** *(embedded inside Google AAR `third_party_licenses.txt`)* — `Copyright (c) 2008 Kohsuke Kawaguchi and codehaus.org`
@@ -745,13 +744,12 @@ Applies to:
 - **HowardHinnant/date** *(inside `libonnxruntime.so`)* — per-file MIT notices (`HowardHinnant/date`)
 - **Robolectric (`4.16.1`, test-only)** — `The MIT License` (`Copyright (c) 2010 Xtreme Labs and Pivotal Labs` / Robolectric contributors)
 
-**Canonical MIT License Text (KAIR DnCNN, YuNet, Microsoft ONNX Runtime, and MIT subcomponents):**
+**Canonical MIT License Text (KAIR DnCNN, Microsoft ONNX Runtime, and MIT subcomponents):**
 
 ```text
 MIT License
 
 Copyright (c) 2019 Kai Zhang
-Copyright (c) 2020 Shiqi Yu
 Copyright (c) Microsoft Corporation
 Copyright (c) 2013-2019 Niels Lohmann
 Copyright (c) 2018 Microsoft
@@ -824,40 +822,6 @@ SOFTWARE.
 BSD 3-Clause License
 
 Copyright (c) 2021, Xintao Wang
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this
-   list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
-
-3. Neither the name of the copyright holder nor the names of its
-   contributors may be used to endorse or promote products derived from
-   this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-#### 8.4.2 YuNet Training Repository (`ShiqiYu/libfacedetection.train`)
-
-```text
-BSD 3-Clause License
-
-Copyright (c) 2022-2026, Shiqi Yu
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without

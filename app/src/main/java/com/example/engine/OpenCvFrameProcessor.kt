@@ -10,25 +10,18 @@ import org.opencv.android.Utils
 import org.opencv.core.Core
 import org.opencv.core.CvType
 import org.opencv.core.Mat
-import org.opencv.core.Rect
-import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.imgproc.CLAHE
 import org.opencv.imgproc.Imgproc
-import java.io.File
 import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
 data class FrameProcessResult(
-    val facesEnhanced: Int = 0,
     val usedAiDenoise: Boolean = false,
     val dncnnInferenceMs: Long = 0L,
     val usedAsyncDnCnnPrefetch: Boolean = false,
-    val faceAiMs: Long = 0L,
     val lightweightFallbackTriggered: Boolean = false,
     val fallbackReason: String? = null,
     val activeAccelerationLabel: String = "",
@@ -42,11 +35,10 @@ class OpenCvFrameProcessor(
     private val onnxEngine: OnnxAiInferenceEngine
 ) {
     private var openCvInitialized = false
-    private var faceDetectorPath: String? = null
-    private var prevFaceBoxes: List<Rect> = emptyList()
 
     // Dedicated Color & Smoothness sub-engines
     val colorEngine: ColorEnhancementEngine = ColorEnhancementEngine()
+    val colorLutEngine: ColorGradingLutEngine = ColorGradingLutEngine()
     val motionEngine: MotionSmoothnessEngine = MotionSmoothnessEngine()
 
     // Duplicate-frame & scene-cut detector (48x48 thumbnail MAD)
@@ -60,7 +52,7 @@ class OpenCvFrameProcessor(
     private var prevLumaMean: Double? = null
     private var reusableRgbaMat: Mat? = null
     private var ycrcbScratch: Mat? = null
-    private var hsvScratch: Mat? = null
+    private var chromaDenoiseScratch: Mat? = null
     private var diffScratch: Mat? = null
     private var grayDiffScratch: Mat? = null
     private var staticMaskScratch: Mat? = null
@@ -70,18 +62,10 @@ class OpenCvFrameProcessor(
     private var cachedClahe: CLAHE? = null
     private var cachedClaheClip: Double = -1.0
     private var alignedScratch: Mat? = null
-    private var skinMaskScratch: Mat? = null
-    private var nonSkinMaskScratch: Mat? = null
-    private var satBoostScratch: Mat? = null
-    private var satHalfScratch: Mat? = null
     private var toneLutMat: Mat? = null
     private var cachedLutKey: String = ""
-    private var satLutMat: Mat? = null
-    private var halfSatLutMat: Mat? = null
-    private var cachedSatKey: String = ""
 
     val isOpenCvReady: Boolean get() = openCvInitialized
-    val isFaceDetectorReady: Boolean get() = faceDetectorPath != null
 
     @Synchronized
     fun ensureInitialized(): Boolean {
@@ -90,37 +74,6 @@ class OpenCvFrameProcessor(
                 OpenCVLoader.initLocal()
             } catch (_: Throwable) {
                 false
-            }
-        }
-        if (openCvInitialized && faceDetectorPath == null) {
-            try {
-                val assetPath = "ai_models/face_enhancement/face_detection_yunet_2023mar.onnx"
-                val dest = File(context.filesDir, assetPath)
-                dest.parentFile?.mkdirs()
-                val expectedLen = runCatching {
-                    context.assets.openFd(assetPath).use { it.length }
-                }.getOrDefault(-1L)
-                if (!dest.exists() || dest.length() == 0L || (expectedLen > 0L && dest.length() != expectedLen)) {
-                    val tmp = File(dest.parentFile, "${dest.name}.tmp")
-                    if (tmp.exists()) tmp.delete()
-                    context.assets.open(assetPath).use { inp ->
-                        tmp.outputStream().use { out ->
-                            inp.copyTo(out)
-                            out.flush()
-                        }
-                    }
-                    if (tmp.exists() && tmp.length() > 0L) {
-                        if (dest.exists()) dest.delete()
-                        if (!tmp.renameTo(dest)) {
-                            tmp.copyTo(dest, overwrite = true)
-                            tmp.delete()
-                        }
-                    }
-                }
-                if (dest.exists() && dest.length() > 0L) {
-                    faceDetectorPath = dest.absolutePath
-                }
-            } catch (_: Throwable) {
             }
         }
         return openCvInitialized
@@ -133,10 +86,9 @@ class OpenCvFrameProcessor(
         workMatScratch?.release(); workMatScratch = null
         prevDenoisedFrame?.release(); prevDenoisedFrame = null
         prevLumaMean = null
-        prevFaceBoxes = emptyList()
         reusableRgbaMat?.release(); reusableRgbaMat = null
         ycrcbScratch?.release(); ycrcbScratch = null
-        hsvScratch?.release(); hsvScratch = null
+        chromaDenoiseScratch?.release(); chromaDenoiseScratch = null
         diffScratch?.release(); diffScratch = null
         grayDiffScratch?.release(); grayDiffScratch = null
         staticMaskScratch?.release(); staticMaskScratch = null
@@ -146,26 +98,20 @@ class OpenCvFrameProcessor(
         cachedClahe = null
         cachedClaheClip = -1.0
         alignedScratch?.release(); alignedScratch = null
-        skinMaskScratch?.release(); skinMaskScratch = null
-        nonSkinMaskScratch?.release(); nonSkinMaskScratch = null
-        satBoostScratch?.release(); satBoostScratch = null
-        satHalfScratch?.release(); satHalfScratch = null
         toneLutMat?.release(); toneLutMat = null
         cachedLutKey = ""
-        satLutMat?.release(); satLutMat = null
-        halfSatLutMat?.release(); halfSatLutMat = null
-        cachedSatKey = ""
         colorEngine.release()
+        colorLutEngine.reset()
         motionEngine.release()
     }
 
     /**
      * Speed-first adaptive enhancement pipeline per frame:
-     * 0. Near-duplicate frame gate (ref-swapped zero-copy cache)
+     * 0. Scene-cut detector (48x48 thumbnail MAD)
      * 1. Gated temporal motion-masked denoise (full neural mode only)
-     * 2. Fast YCrCb luma mastering (single-pass DnCNN / cached tone LUT; skips slow CLAHE/median on fast modes)
-     * 3. Keyframe-scheduled YuNet face detection (when enabled by SpeedBudgetGovernor)
-     * 4. Budget-governed Real-ESRGAN x4v3 (1-4 tiles) OR zero-conversion GLES 3.1 compute shader -> RGBA Bitmap
+     * 2. Fast YCrCb luma mastering (mandatory per-frame DnCNN + edge-preserving chroma denoise)
+     * 3. Budget-governed Real-ESRGAN x4v3 (1-4 tiles) OR fast bicubic resize
+     * 4. Unified single-pass GLES 3.1 compute shader (CAT16 WB + 4-basis 33^3 3D LUT + skin shield + IGN dither)
      */
     fun processFrame(
         srcBgr: Mat,
@@ -194,14 +140,12 @@ class OpenCvFrameProcessor(
         var usedFallback = forceLightweightFallback || fastGpuMode
         var fallbackReason: String? = null
         var accelLabel = if (fastGpuMode && onnxEngine.isGlesGpuReady) "GLES 3.1 GPU Fast" else onnxEngine.providerLabel
-        var facesEnhanced = 0
         var usedAiDenoise = false
         var usedAsyncDnCnnHit = false
         var dncnnMs = 0L
-        var faceAiMs = 0L
         var staticTilesReused = 0
 
-        // 0. Measure thumbnail frame MAD for scene-cut gating & face keyframing.
+        // 0. Measure thumbnail frame MAD for scene-cut gating.
         // Duplicate-frame whole-frame reuse is disabled so DnCNN processes 100% of frames independently (zero skipping).
         val (_, frameMad) = frameMotionProbe.computeFrameThumbnailAndMad(srcBgr)
         consecutiveDuplicateReuses = 0
@@ -217,7 +161,8 @@ class OpenCvFrameProcessor(
             outDims.tilesPerFrame > 0 &&
             outDims.aiTileSize > 0 &&
             (speedDecision?.runNeuralSrNow ?: true)
-        val useSinglePassGpuColorShader = !shouldRunNeuralSr && onnxEngine.isGlesGpuReady
+        // Enable unified single-pass GLES 3.1 3D LUT color grading shader on ALL modes (both SR and non-SR)
+        val useSinglePassGpuColorShader = onnxEngine.isGlesGpuReady
 
         var shaderHandledInPlace = false
 
@@ -262,40 +207,11 @@ class OpenCvFrameProcessor(
             dncnnMs = ycrcbOutcome.dncnnMs
             usedAsyncDnCnnHit = ycrcbOutcome.usedAsyncPrefetchHit
 
-            // 4. Keyframe-Scheduled Adaptive Face AI Detection (gated cleanly by SpeedBudgetGovernor)
-            val allowFaceDet = !fastGpuMode && (speedDecision?.allowFaceDetect ?: true)
-            val stabilizedFaces = if (allowFaceDet) {
-                val runFaceDetNow = TemporalReusePolicy.shouldRunFullFaceDetection(
-                    frameIndex = frameIndex,
-                    frameMad = frameMad,
-                    hasPreviousBoxes = prevFaceBoxes.isNotEmpty()
-                )
-                if (runFaceDetNow) {
-                    val td0 = System.currentTimeMillis()
-                    val rawFaces = onnxEngine.yuNetRunner.detectFaces(activeMat, logger)
-                    faceAiMs += (System.currentTimeMillis() - td0)
-                    val smoothed = smoothFaceBoxes(
-                        if (isSceneCut) emptyList() else prevFaceBoxes,
-                        rawFaces,
-                        activeMat.cols(),
-                        activeMat.rows()
-                    )
-                    prevFaceBoxes = smoothed
-                    smoothed
-                } else {
-                    prevFaceBoxes
-                }
-            } else {
-                emptyList()
-            }
-            facesEnhanced = stabilizedFaces.size
-
-            // 5. Real-ESRGAN x4v3 Neural SR (with Frequency-Aware Detail Fusion + Deblur) vs Ultra-Fast Resize + GLES 3.1 Compute Shader
+            // 3. Real-ESRGAN x4v3 Neural SR (with Frequency-Aware Detail Fusion + Deblur) vs Ultra-Fast Resize
             if (shouldRunNeuralSr) {
                 val tAi0 = System.currentTimeMillis()
                 val activeTileSize = speedDecision?.tileSizeForFrame ?: tileSizeOverride ?: outDims.aiTileSize
                 val activeTilesCap = (speedDecision?.maxTilesForFrame ?: outDims.tilesPerFrame).coerceIn(1, 4)
-                val facesForSr = if (speedDecision?.allowFaceSr == false) emptyList() else stabilizedFaces
                 val outcome = onnxEngine.enhanceBgrWithPresetTiles(
                     srcBgr = activeMat,
                     outW = outDims.width,
@@ -309,8 +225,6 @@ class OpenCvFrameProcessor(
                     deblurStrength = params.deblurStrength,
                     aiSharpening = params.aiSharpening,
                     fallbackSharpnessBoost = params.sharpnessAmount,
-                    faces = facesForSr,
-                    faceEnhanceStrength = params.faceEnhanceStrength,
                     isSceneCut = isSceneCut,
                     modeBudgetFrameMs = modeBudgetFrameMs,
                     isCancelled = isCancelled,
@@ -318,7 +232,6 @@ class OpenCvFrameProcessor(
                     onTileProgress = onUpscaleTileProgress
                 )
                 logger?.aiInferenceMs?.addAndGet(System.currentTimeMillis() - tAi0)
-                faceAiMs += outcome.faceAiMs
                 staticTilesReused = outcome.staticTilesReused
                 usedFallback = outcome.usedLightweightFallback
                 fallbackReason = outcome.fallbackReason
@@ -366,20 +279,32 @@ class OpenCvFrameProcessor(
                 }
             Imgproc.cvtColor(activeMat, rgbaMat, Imgproc.COLOR_BGR2RGBA)
 
-            // Zero-conversion GPU compute pass directly on RGBA Mat (Color + Vibrance + WB + Deblur)
+            // Zero-conversion single-pass GPU compute shader (CAT16 WB + 4-basis 33^3 3D LUT + skin shield + IGN dither)
             if (useSinglePassGpuColorShader) {
-                val sharpness = (params.sharpnessAmount + params.edgeEnhancementAmount * 0.35f + params.deblurStrength * 0.25f)
-                    .coerceIn(0.12f, 0.65f)
+                val sharpness = if (shouldRunNeuralSr) {
+                    (params.sharpnessAmount * 0.30f + params.edgeEnhancementAmount * 0.25f).coerceIn(0.05f, 0.28f)
+                } else {
+                    (params.sharpnessAmount + params.edgeEnhancementAmount * 0.35f + params.deblurStrength * 0.25f)
+                        .coerceIn(0.12f, 0.65f)
+                }
+                val gradeUniforms = colorLutEngine.computeFrameUniforms(
+                    srcBgr = activeMat,
+                    params = params,
+                    sharpness = sharpness,
+                    frameIndex = frameIndex,
+                    isSceneCut = isSceneCut
+                )
                 val gpuOk = onnxEngine.gpuProcessor.enhanceRgbaInPlace(
                     rgba = rgbaMat,
                     sharpness = sharpness,
-                    contrast = params.contrastGain.coerceIn(0.95f, 1.25f),
-                    saturation = params.saturationGain.coerceIn(0.95f, 1.24f),
-                    vibrance = params.vibranceGain,
+                    contrast = gradeUniforms.contrast,
+                    saturation = gradeUniforms.saturation,
+                    vibrance = gradeUniforms.vibrance,
                     brightnessShift = params.brightnessShift,
                     wbR = params.wbGainR,
                     wbB = params.wbGainB,
-                    highlightCompress = params.exposureHighlightCompress
+                    highlightCompress = gradeUniforms.highlightCompress,
+                    gradeUniforms = gradeUniforms
                 )
                 shaderHandledInPlace = gpuOk
                 if (!gpuOk) {
@@ -401,11 +326,9 @@ class OpenCvFrameProcessor(
         }
 
         return FrameProcessResult(
-            facesEnhanced = facesEnhanced,
             usedAiDenoise = usedAiDenoise,
             dncnnInferenceMs = dncnnMs,
             usedAsyncDnCnnPrefetch = usedAsyncDnCnnHit,
-            faceAiMs = faceAiMs,
             lightweightFallbackTriggered = usedFallback,
             fallbackReason = fallbackReason,
             activeAccelerationLabel = accelLabel,
@@ -505,8 +428,12 @@ class OpenCvFrameProcessor(
 
             if (runHeavyFilters) {
                 if (params.deblockingStrength > 0.28f) {
-                    Imgproc.medianBlur(channels[1], channels[1], 3)
-                    Imgproc.medianBlur(channels[2], channels[2], 3)
+                    // Edge-preserving bilateral chroma smoothing avoids color bleeding vs destructive medianBlur
+                    val chromaTmp = chromaDenoiseScratch ?: Mat().also { chromaDenoiseScratch = it }
+                    Imgproc.bilateralFilter(channels[1], chromaTmp, 5, 18.0, 12.0)
+                    chromaTmp.copyTo(channels[1])
+                    Imgproc.bilateralFilter(channels[2], chromaTmp, 5, 18.0, 12.0)
+                    chromaTmp.copyTo(channels[2])
                 }
 
                 if (params.dehazingStrength > 0.02f) {
@@ -548,6 +475,14 @@ class OpenCvFrameProcessor(
                     }
                     prevLumaMean = targetMean
                 }
+                // Temporal chroma mean stabilization (Cr/Cb) prevents subtle warm/cool flicker across frames
+                val crMean = Core.mean(channels[1]).`val`[0]
+                val cbMean = Core.mean(channels[2]).`val`[0]
+                val (smoothCr, smoothCb) = colorLutEngine.smoothChromaMeans(crMean, cbMean, isSceneCut)
+                val deltaCr = (smoothCr - crMean).coerceIn(-2.5, 2.5)
+                val deltaCb = (smoothCb - cbMean).coerceIn(-2.5, 2.5)
+                if (abs(deltaCr) > 0.25) channels[1].convertTo(channels[1], CvType.CV_8UC1, 1.0, deltaCr)
+                if (abs(deltaCb) > 0.25) channels[2].convertTo(channels[2], CvType.CV_8UC1, 1.0, deltaCb)
             }
 
             Core.merge(channels, ycrcb)
@@ -592,67 +527,6 @@ class OpenCvFrameProcessor(
         return lut
     }
 
-    private fun applyWhiteBalance(bgr: Mat, params: AdaptiveAdjustmentParams) {
-        val channels = ArrayList<Mat>(3)
-        try {
-            Core.split(bgr, channels) // B, G, R
-            if (abs(params.wbGainB - 1f) >= 0.01f) {
-                channels[0].convertTo(channels[0], CvType.CV_8UC1, params.wbGainB.toDouble(), 0.0)
-            }
-            if (abs(params.wbGainR - 1f) >= 0.01f) {
-                channels[2].convertTo(channels[2], CvType.CV_8UC1, params.wbGainR.toDouble(), 0.0)
-            }
-            Core.merge(channels, bgr)
-        } finally {
-            channels.forEach { it.release() }
-        }
-    }
-
-    private fun applySaturationBoost(bgr: Mat, satGain: Float, protectSkin: Boolean) {
-        val hsv = hsvScratch ?: Mat().also { hsvScratch = it }
-        val channels = ArrayList<Mat>(3)
-        try {
-            Imgproc.cvtColor(bgr, hsv, Imgproc.COLOR_BGR2HSV)
-            Core.split(hsv, channels)
-            ensureSatLuts(satGain)
-
-            if (!protectSkin) {
-                Core.LUT(channels[1], satLutMat!!, channels[1])
-            } else {
-                val skinMask = skinMaskScratch ?: Mat().also { skinMaskScratch = it }
-                val nonSkinMask = nonSkinMaskScratch ?: Mat().also { nonSkinMaskScratch = it }
-                val boostMat = satBoostScratch ?: Mat().also { satBoostScratch = it }
-                val halfMat = satHalfScratch ?: Mat().also { satHalfScratch = it }
-
-                Core.inRange(channels[0], Scalar(2.0), Scalar(22.0), skinMask)
-                Core.bitwise_not(skinMask, nonSkinMask)
-
-                Core.LUT(channels[1], satLutMat!!, boostMat)
-                Core.LUT(channels[1], halfSatLutMat!!, halfMat)
-                boostMat.copyTo(channels[1], nonSkinMask)
-                halfMat.copyTo(channels[1], skinMask)
-            }
-
-            Core.merge(channels, hsv)
-            Imgproc.cvtColor(hsv, bgr, Imgproc.COLOR_HSV2BGR)
-        } finally {
-            channels.forEach { it.release() }
-        }
-    }
-
-    private fun ensureSatLuts(satGain: Float) {
-        val key = String.format(java.util.Locale.US, "%.3f", satGain)
-        if (satLutMat != null && halfSatLutMat != null && cachedSatKey == key) return
-
-        val fullLut = satLutMat ?: Mat(1, 256, CvType.CV_8UC1).also { satLutMat = it }
-        val skinLut = halfSatLutMat ?: Mat(1, 256, CvType.CV_8UC1).also { halfSatLutMat = it }
-
-        fullLut.put(0, 0, buildSaturationLutArray(satGain))
-        val dampedGain = 1f + (satGain - 1f) * 0.42f
-        skinLut.put(0, 0, buildSaturationLutArray(dampedGain))
-        cachedSatKey = key
-    }
-
     private fun applyFastUnsharpMask(bgr: Mat, sharpnessAmount: Float, edgeEnhanceAmount: Float) {
         val totalAmount = (sharpnessAmount + edgeEnhanceAmount * 0.35f).coerceIn(0.05f, 0.42f)
         val blurred = blurScratch ?: Mat().also { blurScratch = it }
@@ -661,48 +535,6 @@ class OpenCvFrameProcessor(
     }
 
     companion object {
-        fun smoothFaceBoxes(
-            prev: List<Rect>,
-            curr: List<Rect>,
-            frameW: Int,
-            frameH: Int
-        ): List<Rect> {
-            if (prev.isEmpty() || curr.isEmpty()) return curr
-            val alpha = 0.65f
-            return curr.map { box ->
-                var bestMatch: Rect? = null
-                var bestIou = 0.25f
-                for (p in prev) {
-                    val iou = rectIou(p, box)
-                    if (iou > bestIou) {
-                        bestIou = iou
-                        bestMatch = p
-                    }
-                }
-                if (bestMatch == null) {
-                    box
-                } else {
-                    val sx = (bestMatch.x * (1f - alpha) + box.x * alpha).roundToInt().coerceIn(0, frameW - 2)
-                    val sy = (bestMatch.y * (1f - alpha) + box.y * alpha).roundToInt().coerceIn(0, frameH - 2)
-                    val sw = (bestMatch.width * (1f - alpha) + box.width * alpha).roundToInt().coerceIn(8, frameW - sx)
-                    val sh = (bestMatch.height * (1f - alpha) + box.height * alpha).roundToInt().coerceIn(8, frameH - sy)
-                    Rect(sx, sy, sw, sh)
-                }
-            }
-        }
-
-        private fun rectIou(a: Rect, b: Rect): Float {
-            val ix0 = max(a.x, b.x)
-            val iy0 = max(a.y, b.y)
-            val ix1 = min(a.x + a.width, b.x + b.width)
-            val iy1 = min(a.y + a.height, b.y + b.height)
-            val iw = (ix1 - ix0).coerceAtLeast(0)
-            val ih = (iy1 - iy0).coerceAtLeast(0)
-            val inter = (iw * ih).toFloat()
-            if (inter <= 0f) return 0f
-            val union = (a.width * a.height + b.width * b.height - inter).coerceAtLeast(1f)
-            return inter / union
-        }
 
         fun buildToneLutArray(params: AdaptiveAdjustmentParams): ByteArray {
             val lutData = ByteArray(256)

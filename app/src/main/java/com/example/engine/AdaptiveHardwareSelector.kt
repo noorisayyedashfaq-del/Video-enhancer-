@@ -51,11 +51,7 @@ object AdaptiveHardwareSelector {
         }
 
         if (passing.isEmpty()) {
-            val safeFallbackBackend = if (modelKind == ModelKind.FACE_YUNET) {
-                BackendCandidateId.OPENCV_CPU
-            } else {
-                BackendCandidateId.ORT_XNNPACK_ALL
-            }
+            val safeFallbackBackend = BackendCandidateId.ORT_XNNPACK_ALL
             return ModelExecutionPlan(
                 modelKind = modelKind,
                 selectedBackend = safeFallbackBackend,
@@ -94,11 +90,7 @@ object AdaptiveHardwareSelector {
                 chainIds.add(cand.backendId)
             }
         }
-        val cpuTail = if (modelKind == ModelKind.FACE_YUNET) {
-            BackendCandidateId.OPENCV_CPU
-        } else {
-            BackendCandidateId.ORT_XNNPACK_ALL
-        }
+        val cpuTail = BackendCandidateId.ORT_XNNPACK_ALL
         if (cpuTail !in chainIds) {
             chainIds.add(cpuTail)
         }

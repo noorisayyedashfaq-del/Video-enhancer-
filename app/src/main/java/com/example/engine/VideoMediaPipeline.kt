@@ -79,7 +79,6 @@ class VideoMediaPipeline(
                 onnxRuntimeReady = ortReady,
                 realEsrganModelReady = onnxEngine.isRealEsrganReady,
                 dncnnModelReady = onnxEngine.isDncnnReady,
-                yunetModelReady = frameProcessor.isFaceDetectorReady,
                 activeExecutionProvider = onnxEngine.providerLabel,
                 hardwareProfile = onnxEngine.adaptiveProfile,
                 diagnosticMessage = diag
@@ -280,7 +279,6 @@ class VideoMediaPipeline(
                 val channelCap = if (capabilities.availableRamMb > 1400L) 6 else 4
                 val frameChannel = Channel<DecodedFrame>(capacity = channelCap)
 
-                var totalFacesEnhanced = 0
                 var usedAiDenoiseAny = false
                 var dncnnFramesProcessed = 0
                 var dncnnAsyncPrefetchHits = 0
@@ -452,7 +450,7 @@ class VideoMediaPipeline(
                                             val midPtsUs = prevFramePtsUs + ((currPtsUs - prevFramePtsUs) / 2L).coerceAtLeast(1_000L)
                                             val interpBitmap = if ((encodeSlotIndex and 1) == 0) bmpA else bmpB
                                             encodeSlotIndex++
-                                            val interpDecision = speedDecision.copy(allowFaceDetect = false, allowDnCnn = true)
+                                            val interpDecision = speedDecision.copy(allowDnCnn = true)
                                             val interpResult = frameProcessor.processFrame(
                                                 srcBgr = interpScratchBgr,
                                                 outDims = outDims,
@@ -546,7 +544,6 @@ class VideoMediaPipeline(
                                         }
                                     }
                                 )
-                                totalFacesEnhanced += frameResult.facesEnhanced
                                 if (frameResult.usedAiDenoise) {
                                     usedAiDenoiseAny = true
                                     dncnnFramesProcessed++
@@ -555,7 +552,6 @@ class VideoMediaPipeline(
                                 if (frameResult.usedDuplicateFrameReuse) duplicateFramesReused++
                                 if (frameResult.colorEnhanced) colorEnhancedFramesCount++
                                 if (frameResult.dncnnInferenceMs > 0L) logger.dncnnInferenceMs.addAndGet(frameResult.dncnnInferenceMs)
-                                if (frameResult.faceAiMs > 0L) logger.faceAiMs.addAndGet(frameResult.faceAiMs)
                                 if (frameResult.lightweightFallbackTriggered && !lightweightFallbackActive && speedDecision.runNeuralSrNow) {
                                     lightweightFallbackActive = true
                                     logger.speedFallbackEngaged = true
@@ -789,7 +785,6 @@ class VideoMediaPipeline(
                     processingDurationMs = totalElapsed,
                     qualityAnalysis = qualityAnalysis,
                     appliedParams = adaptiveParams,
-                    facesEnhancedCount = totalFacesEnhanced,
                     usedAiSuperResolution = outDims.needsAiSuperResolution && !lightweightFallbackActive && onnxEngine.isRealEsrganReady,
                     usedAiDenoise = usedAiDenoiseAny,
                     diagnostics = diagnostics

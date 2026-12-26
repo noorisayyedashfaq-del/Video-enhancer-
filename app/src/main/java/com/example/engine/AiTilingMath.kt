@@ -346,8 +346,6 @@ enum class SpeedExecutionTier(val label: String) {
 data class FrameSpeedDecision(
     val runNeuralSrNow: Boolean,
     val allowDnCnn: Boolean,
-    val allowFaceDetect: Boolean,
-    val allowFaceSr: Boolean,
     val maxTilesForFrame: Int,
     val tileSizeForFrame: Int,
     val tier: SpeedExecutionTier,
@@ -432,8 +430,6 @@ class SpeedBudgetGovernor(
             return FrameSpeedDecision(
                 runNeuralSrNow = false,
                 allowDnCnn = true,
-                allowFaceDetect = false,
-                allowFaceSr = false,
                 maxTilesForFrame = 0,
                 tileSizeForFrame = presetTileSize,
                 tier = SpeedExecutionTier.GPU_SHADER_FAST_PASS,
@@ -441,16 +437,11 @@ class SpeedBudgetGovernor(
             )
         }
 
-        val isHighDetailMode = mode == com.example.model.EnhancementMode.FHD ||
-            mode == com.example.model.EnhancementMode.TWO_K
-
         return when (currentTier) {
             SpeedExecutionTier.FULL_NEURAL_PER_FRAME -> {
                 FrameSpeedDecision(
                     runNeuralSrNow = true,
                     allowDnCnn = true,
-                    allowFaceDetect = isHighDetailMode && targetMsPerFrame >= 140.0,
-                    allowFaceSr = mode == com.example.model.EnhancementMode.TWO_K && targetMsPerFrame >= 200.0,
                     maxTilesForFrame = presetTilesCap.coerceIn(1, 4),
                     tileSizeForFrame = presetTileSize,
                     tier = currentTier,
@@ -460,8 +451,6 @@ class SpeedBudgetGovernor(
             SpeedExecutionTier.SINGLE_TILE_NEURAL -> FrameSpeedDecision(
                 runNeuralSrNow = true,
                 allowDnCnn = true,
-                allowFaceDetect = false,
-                allowFaceSr = false,
                 maxTilesForFrame = 1,
                 tileSizeForFrame = presetTileSize.coerceAtMost(192),
                 tier = currentTier,
@@ -473,8 +462,6 @@ class SpeedBudgetGovernor(
                 FrameSpeedDecision(
                     runNeuralSrNow = runNow,
                     allowDnCnn = true,
-                    allowFaceDetect = false,
-                    allowFaceSr = false,
                     maxTilesForFrame = 1,
                     tileSizeForFrame = presetTileSize.coerceAtMost(192),
                     tier = currentTier,
@@ -484,8 +471,6 @@ class SpeedBudgetGovernor(
             SpeedExecutionTier.GPU_SHADER_FAST_PASS -> FrameSpeedDecision(
                 runNeuralSrNow = false,
                 allowDnCnn = true,
-                allowFaceDetect = false,
-                allowFaceSr = false,
                 maxTilesForFrame = 0,
                 tileSizeForFrame = presetTileSize,
                 tier = currentTier,

@@ -25,6 +25,7 @@ class GlesGpuImageProcessor {
     private var computeProgram: Int = 0
     private var texIn: Int = 0
     private var texOut: Int = 0
+    private val basisLutTextures = IntArray(ColorGradingLutMath.BASIS_COUNT)
     private var allocatedTexW: Int = 0
     private var allocatedTexH: Int = 0
     private var uWidthLoc: Int = -1
@@ -34,9 +35,17 @@ class GlesGpuImageProcessor {
     private var uSaturationLoc: Int = -1
     private var uVibranceLoc: Int = -1
     private var uBrightnessLoc: Int = -1
-    private var uWbRLoc: Int = -1
-    private var uWbBLoc: Int = -1
+    private var uWbMatrixLoc: Int = -1
+    private var uLutWeightsLoc: Int = -1
+    private val uLutSamplerLocs = IntArray(ColorGradingLutMath.BASIS_COUNT) { -1 }
+    private var uShadowsLiftLoc: Int = -1
+    private var uBrillianceLoc: Int = -1
+    private var uBlacksCrushLoc: Int = -1
+    private var uWhitesGainLoc: Int = -1
     private var uHighlightCompressLoc: Int = -1
+    private var uSkinProtectLoc: Int = -1
+    private var uDitherStrengthLoc: Int = -1
+    private var uFrameSeedLoc: Int = -1
 
     private var initialized = false
     private val probeFailed = AtomicBoolean(false)
@@ -136,14 +145,25 @@ class GlesGpuImageProcessor {
             uSaturationLoc = GLES31.glGetUniformLocation(prog, "uSaturation")
             uVibranceLoc = GLES31.glGetUniformLocation(prog, "uVibrance")
             uBrightnessLoc = GLES31.glGetUniformLocation(prog, "uBrightness")
-            uWbRLoc = GLES31.glGetUniformLocation(prog, "uWbR")
-            uWbBLoc = GLES31.glGetUniformLocation(prog, "uWbB")
+            uWbMatrixLoc = GLES31.glGetUniformLocation(prog, "uWbMatrix")
+            uLutWeightsLoc = GLES31.glGetUniformLocation(prog, "uLutWeights")
+            for (i in 0 until ColorGradingLutMath.BASIS_COUNT) {
+                uLutSamplerLocs[i] = GLES31.glGetUniformLocation(prog, "uLut$i")
+            }
+            uShadowsLiftLoc = GLES31.glGetUniformLocation(prog, "uShadowsLift")
+            uBrillianceLoc = GLES31.glGetUniformLocation(prog, "uBrilliance")
+            uBlacksCrushLoc = GLES31.glGetUniformLocation(prog, "uBlacksCrush")
+            uWhitesGainLoc = GLES31.glGetUniformLocation(prog, "uWhitesGain")
             uHighlightCompressLoc = GLES31.glGetUniformLocation(prog, "uHighlightCompress")
+            uSkinProtectLoc = GLES31.glGetUniformLocation(prog, "uSkinProtect")
+            uDitherStrengthLoc = GLES31.glGetUniformLocation(prog, "uDitherStrength")
+            uFrameSeedLoc = GLES31.glGetUniformLocation(prog, "uFrameSeed")
 
             val textures = IntArray(2)
             GLES31.glGenTextures(2, textures, 0)
             texIn = textures[0]
             texOut = textures[1]
+            uploadBasis3dLuts()
             GLES31.glGenFramebuffers(1, fboIds, 0)
             allocatedTexW = 0
             allocatedTexH = 0
@@ -151,7 +171,7 @@ class GlesGpuImageProcessor {
             // Detach from init thread so processing thread can bind it smoothly
             EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
             initialized = true
-            logger?.info("GLES 3.1 GPU Compute shader initialized successfully")
+            logger?.info("GLES 3.1 GPU Compute shader + 4x 33^3 basis 3D LUTs initialized successfully")
             true
         } catch (t: Throwable) {
             logger?.info("GLES 3.1 GPU compute unavailable (${t.message}); using native SIMD OpenCV")
@@ -195,7 +215,8 @@ class GlesGpuImageProcessor {
         brightnessShift: Float = 0f,
         wbR: Float = 1f,
         wbB: Float = 1f,
-        highlightCompress: Float = 0.06f
+        highlightCompress: Float = 0.06f,
+        gradeUniforms: ColorGradeUniforms? = null
     ): Boolean {
         if (!initialized || probeFailed.get()) return false
         val w = bgr.cols()
@@ -217,7 +238,8 @@ class GlesGpuImageProcessor {
             brightnessShift = brightnessShift,
             wbR = wbR,
             wbB = wbB,
-            highlightCompress = highlightCompress
+            highlightCompress = highlightCompress,
+            gradeUniforms = gradeUniforms
         )
         if (ok) {
             Imgproc.cvtColor(rgba, bgr, Imgproc.COLOR_RGBA2BGR)
@@ -227,7 +249,9 @@ class GlesGpuImageProcessor {
 
     /**
      * Zero-conversion GLES 3.1 compute shader enhancement directly on a CV_8UC4 RGBA Mat.
-     * Reuses immutable glTexStorage2D textures across same-resolution video frames.
+     * Executes linear-light CAT16 WB, smooth tone curve, hardware-trilinear 3D LUT blending,
+     * continuous skin-shielded vibrance, soft gamut compression, and IGN dithering in 1 pass.
+     * Reuses immutable glTexStorage2D / glTexStorage3D textures across frames.
      */
     @Synchronized
     fun enhanceRgbaInPlace(
@@ -239,12 +263,24 @@ class GlesGpuImageProcessor {
         brightnessShift: Float = 0f,
         wbR: Float = 1f,
         wbB: Float = 1f,
-        highlightCompress: Float = 0.06f
+        highlightCompress: Float = 0.06f,
+        gradeUniforms: ColorGradeUniforms? = null
     ): Boolean {
         if (!initialized || probeFailed.get()) return false
         val w = rgba.cols()
         val h = rgba.rows()
         if (w < 16 || h < 16) return false
+
+        val u = gradeUniforms ?: ColorGradeUniforms(
+            wbMatrixColMajor = ColorGradingLutMath.computeCat16WbMatrixColMajor(wbR, 1f, wbB),
+            lutWeights = floatArrayOf(1f, 0f, 0f, 0f),
+            sharpness = sharpness,
+            contrast = contrast,
+            saturation = saturation,
+            vibrance = vibrance,
+            brightness = brightnessShift / 255f,
+            highlightCompress = highlightCompress
+        )
 
         return try {
             if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
@@ -312,14 +348,42 @@ class GlesGpuImageProcessor {
             GLES31.glUseProgram(computeProgram)
             GLES31.glUniform1i(uWidthLoc, w)
             GLES31.glUniform1i(uHeightLoc, h)
-            GLES31.glUniform1f(uSharpnessLoc, sharpness.coerceIn(0f, 0.90f))
-            GLES31.glUniform1f(uContrastLoc, contrast.coerceIn(0.90f, 1.35f))
-            GLES31.glUniform1f(uSaturationLoc, saturation.coerceIn(0.85f, 1.35f))
-            if (uVibranceLoc >= 0) GLES31.glUniform1f(uVibranceLoc, vibrance.coerceIn(0f, 0.75f))
-            if (uBrightnessLoc >= 0) GLES31.glUniform1f(uBrightnessLoc, (brightnessShift / 255f).coerceIn(-0.08f, 0.08f))
-            if (uWbRLoc >= 0) GLES31.glUniform1f(uWbRLoc, wbR.coerceIn(0.85f, 1.18f))
-            if (uWbBLoc >= 0) GLES31.glUniform1f(uWbBLoc, wbB.coerceIn(0.85f, 1.18f))
-            if (uHighlightCompressLoc >= 0) GLES31.glUniform1f(uHighlightCompressLoc, highlightCompress.coerceIn(0f, 0.36f))
+            GLES31.glUniform1f(uSharpnessLoc, u.sharpness.coerceIn(0f, 0.90f))
+            GLES31.glUniform1f(uContrastLoc, u.contrast.coerceIn(0.90f, 1.35f))
+            GLES31.glUniform1f(uSaturationLoc, u.saturation.coerceIn(0.85f, 1.35f))
+            if (uVibranceLoc >= 0) GLES31.glUniform1f(uVibranceLoc, u.vibrance.coerceIn(0f, 0.75f))
+            if (uBrightnessLoc >= 0) GLES31.glUniform1f(uBrightnessLoc, u.brightness.coerceIn(-0.08f, 0.08f))
+            if (uWbMatrixLoc >= 0) {
+                val wbMat = if (u.wbMatrixColMajor.size == 9) u.wbMatrixColMajor else ColorGradeUniforms.IDENTITY_MAT3
+                GLES31.glUniformMatrix3fv(uWbMatrixLoc, 1, false, wbMat, 0)
+            }
+            if (uLutWeightsLoc >= 0) {
+                val lw = u.lutWeights
+                GLES31.glUniform4f(
+                    uLutWeightsLoc,
+                    lw.getOrElse(0) { 1f },
+                    lw.getOrElse(1) { 0f },
+                    lw.getOrElse(2) { 0f },
+                    lw.getOrElse(3) { 0f }
+                )
+            }
+            if (uShadowsLiftLoc >= 0) GLES31.glUniform1f(uShadowsLiftLoc, u.shadowsLift.coerceIn(0f, 0.25f))
+            if (uBrillianceLoc >= 0) GLES31.glUniform1f(uBrillianceLoc, u.brilliance.coerceIn(0f, 0.28f))
+            if (uBlacksCrushLoc >= 0) GLES31.glUniform1f(uBlacksCrushLoc, u.blacksCrush.coerceIn(0f, 0.16f))
+            if (uWhitesGainLoc >= 0) GLES31.glUniform1f(uWhitesGainLoc, u.whitesGain.coerceIn(0f, 0.22f))
+            if (uHighlightCompressLoc >= 0) GLES31.glUniform1f(uHighlightCompressLoc, u.highlightCompress.coerceIn(0f, 0.36f))
+            if (uSkinProtectLoc >= 0) GLES31.glUniform1f(uSkinProtectLoc, u.skinToneProtection.coerceIn(0f, 1f))
+            if (uDitherStrengthLoc >= 0) GLES31.glUniform1f(uDitherStrengthLoc, u.ditherStrength.coerceIn(0f, 1.5f / 255f))
+            if (uFrameSeedLoc >= 0) GLES31.glUniform1f(uFrameSeedLoc, u.frameSeed)
+
+            for (i in 0 until ColorGradingLutMath.BASIS_COUNT) {
+                if (basisLutTextures[i] != 0 && uLutSamplerLocs[i] >= 0) {
+                    GLES31.glActiveTexture(GLES31.GL_TEXTURE0 + i)
+                    GLES31.glBindTexture(GLES31.GL_TEXTURE_3D, basisLutTextures[i])
+                    GLES31.glUniform1i(uLutSamplerLocs[i], i)
+                }
+            }
+            GLES31.glActiveTexture(GLES31.GL_TEXTURE0)
 
             GLES31.glBindImageTexture(0, texIn, 0, false, 0, GLES31.GL_READ_ONLY, GLES31.GL_RGBA8)
             GLES31.glBindImageTexture(1, texOut, 0, false, 0, GLES31.GL_WRITE_ONLY, GLES31.GL_RGBA8)
@@ -395,6 +459,9 @@ class GlesGpuImageProcessor {
                     EGL14.eglMakeCurrent(disp, surf, surf, ctx)
                     if (computeProgram != 0) GLES31.glDeleteProgram(computeProgram)
                     if (texIn != 0 || texOut != 0) GLES31.glDeleteTextures(2, intArrayOf(texIn, texOut), 0)
+                    if (basisLutTextures.any { it != 0 }) {
+                        GLES31.glDeleteTextures(basisLutTextures.size, basisLutTextures, 0)
+                    }
                     if (fboIds[0] != 0) GLES31.glDeleteFramebuffers(1, fboIds, 0)
                 }
                 EGL14.eglMakeCurrent(disp, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
@@ -410,6 +477,7 @@ class GlesGpuImageProcessor {
             computeProgram = 0
             texIn = 0
             texOut = 0
+            basisLutTextures.fill(0)
             allocatedTexW = 0
             allocatedTexH = 0
             fboIds[0] = 0
@@ -417,12 +485,46 @@ class GlesGpuImageProcessor {
         }
     }
 
+    private fun uploadBasis3dLuts() {
+        val size = ColorGradingLutMath.LUT_SIZE
+        val byteLen = size * size * size * 4
+        val uploadBuf = ByteBuffer.allocateDirect(byteLen).order(ByteOrder.nativeOrder())
+        GLES31.glGenTextures(ColorGradingLutMath.BASIS_COUNT, basisLutTextures, 0)
+        for (i in 0 until ColorGradingLutMath.BASIS_COUNT) {
+            val lutBytes = ColorGradingLutMath.generateBasisLutRgba8(i)
+            uploadBuf.clear()
+            uploadBuf.put(lutBytes)
+            uploadBuf.flip()
+
+            GLES31.glBindTexture(GLES31.GL_TEXTURE_3D, basisLutTextures[i])
+            GLES31.glTexParameteri(GLES31.GL_TEXTURE_3D, GLES31.GL_TEXTURE_MIN_FILTER, GLES31.GL_LINEAR)
+            GLES31.glTexParameteri(GLES31.GL_TEXTURE_3D, GLES31.GL_TEXTURE_MAG_FILTER, GLES31.GL_LINEAR)
+            GLES31.glTexParameteri(GLES31.GL_TEXTURE_3D, GLES31.GL_TEXTURE_WRAP_S, GLES31.GL_CLAMP_TO_EDGE)
+            GLES31.glTexParameteri(GLES31.GL_TEXTURE_3D, GLES31.GL_TEXTURE_WRAP_T, GLES31.GL_CLAMP_TO_EDGE)
+            GLES31.glTexParameteri(GLES31.GL_TEXTURE_3D, GLES31.GL_TEXTURE_WRAP_R, GLES31.GL_CLAMP_TO_EDGE)
+            GLES31.glTexStorage3D(GLES31.GL_TEXTURE_3D, 1, GLES31.GL_RGBA8, size, size, size)
+            GLES31.glTexSubImage3D(
+                GLES31.GL_TEXTURE_3D, 0,
+                0, 0, 0,
+                size, size, size,
+                GLES31.GL_RGBA, GLES31.GL_UNSIGNED_BYTE,
+                uploadBuf
+            )
+        }
+        GLES31.glBindTexture(GLES31.GL_TEXTURE_3D, 0)
+    }
+
     companion object {
         private const val COMPUTE_SHADER_SOURCE = """
             #version 310 es
+            precision highp float;
             layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
             layout(rgba8, binding = 0) uniform readonly highp image2D uInput;
             layout(rgba8, binding = 1) uniform writeonly highp image2D uOutput;
+            uniform highp sampler3D uLut0;
+            uniform highp sampler3D uLut1;
+            uniform highp sampler3D uLut2;
+            uniform highp sampler3D uLut3;
             uniform int uWidth;
             uniform int uHeight;
             uniform float uSharpness;
@@ -430,9 +532,47 @@ class GlesGpuImageProcessor {
             uniform float uSaturation;
             uniform float uVibrance;
             uniform float uBrightness;
-            uniform float uWbR;
-            uniform float uWbB;
+            uniform mat3 uWbMatrix;
+            uniform vec4 uLutWeights;
+            uniform float uShadowsLift;
+            uniform float uBrilliance;
+            uniform float uBlacksCrush;
+            uniform float uWhitesGain;
             uniform float uHighlightCompress;
+            uniform float uSkinProtect;
+            uniform float uDitherStrength;
+            uniform float uFrameSeed;
+
+            vec3 srgbToLinear(vec3 c) {
+                vec3 lo = c / 12.92;
+                vec3 hi = pow(max((c + 0.055) / 1.055, vec3(0.0)), vec3(2.4));
+                return mix(lo, hi, step(vec3(0.04045), c));
+            }
+
+            vec3 linearToSrgb(vec3 c) {
+                vec3 x = clamp(c, 0.0, 1.0);
+                vec3 lo = x * 12.92;
+                vec3 hi = 1.055 * pow(max(x, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
+                return mix(lo, hi, step(vec3(0.0031308), x));
+            }
+
+            vec3 softGamutCompress(vec3 rgb, float luma) {
+                float peak = max(rgb.r, max(rgb.g, rgb.b));
+                if (peak > 1.0) {
+                    float t = clamp((1.0 - luma) / max(peak - luma, 0.0001), 0.0, 1.0);
+                    rgb = mix(vec3(luma), rgb, t);
+                }
+                float minC = min(rgb.r, min(rgb.g, rgb.b));
+                if (minC < 0.0) {
+                    float t = clamp(luma / max(luma - minC, 0.0001), 0.0, 1.0);
+                    rgb = mix(vec3(luma), rgb, t);
+                }
+                return clamp(rgb, 0.0, 1.0);
+            }
+
+            float interleavedGradientNoise(vec2 p) {
+                return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+            }
 
             void main() {
                 ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
@@ -449,23 +589,54 @@ class GlesGpuImageProcessor {
                 vec3 maxN = max(c, max(max(n, s), max(w, e)));
                 vec3 blur = (n + s + w + e) * 0.25;
                 vec3 detail = c - blur;
-                vec3 res = clamp(c + detail * uSharpness, minN, maxN);
+                vec3 resSrgb = clamp(c + detail * uSharpness, minN, maxN);
 
-                // 2. Auto White Balance correction
-                res.r *= uWbR;
-                res.b *= uWbB;
-                res = clamp(res, 0.0, 1.25);
+                // 2. Linear-light CAT16 3x3 white balance matrix
+                vec3 lin = max(uWbMatrix * srgbToLinear(resSrgb), vec3(0.0));
 
-                // 3. Tone S-curve contrast + brightness + highlight soft shoulder
-                float lumIn = max(dot(res, vec3(0.299, 0.587, 0.114)), 0.0001);
-                float lumOut = ((lumIn - 0.5) * uContrast + 0.5) + uBrightness;
+                // 3. Smooth linear-light tone sculpting + soft highlight shoulder (ACES-Reinhard hybrid)
+                float lumIn = max(dot(lin, vec3(0.2126, 0.7152, 0.0722)), 0.0001);
+                float lumSrgb = linearToSrgb(vec3(min(lumIn, 1.0))).x;
+                float lumOut = lumSrgb;
+
+                if (uBlacksCrush > 0.001 && lumOut < 0.25) {
+                    float bw = pow((0.25 - lumOut) / 0.25, 1.6);
+                    lumOut -= bw * uBlacksCrush * 0.11;
+                }
+                if (uShadowsLift > 0.001) {
+                    float sDist = (lumOut - 0.25) / 0.15;
+                    float sw = exp(-0.5 * sDist * sDist) * clamp(lumOut / 0.09, 0.0, 1.0);
+                    lumOut += sw * uShadowsLift * 0.36;
+                }
+                if (uBrilliance > 0.001) {
+                    float mw = clamp(4.0 * lumOut * (1.0 - lumOut), 0.0, 1.0);
+                    lumOut += uBrilliance * 0.13 * mw;
+                }
+                lumOut = ((lumOut - 0.5) * uContrast + 0.5) + uBrightness;
+                if (uWhitesGain > 0.001) {
+                    float wDist = (lumOut - 0.75) / 0.12;
+                    float taper = clamp((1.0 - lumOut) / 0.11, 0.0, 1.0);
+                    lumOut += exp(-0.5 * wDist * wDist) * taper * uWhitesGain * 0.28;
+                }
                 if (lumOut > 0.76 && uHighlightCompress > 0.001) {
-                    lumOut = 0.76 + (lumOut - 0.76) * (1.0 - uHighlightCompress);
+                    float excess = lumOut - 0.76;
+                    float k = uHighlightCompress * 1.45;
+                    lumOut = 0.76 + excess / (1.0 + k * excess * 3.0);
                 }
                 lumOut = clamp(lumOut, 0.0, 1.0);
-                res = clamp(res * (lumOut / lumIn), 0.0, 1.0);
+                float targetLin = srgbToLinear(vec3(lumOut)).x;
+                lin = max(lin * (targetLin / lumIn), vec3(0.0));
+                vec3 res = linearToSrgb(clamp(lin, 0.0, 1.0));
 
-                // 4. Selective Vibrance + Skin-Tone Protected Saturation
+                // 4. Adaptive 4-basis hardware-trilinear 33x33x33 3D LUT blending
+                vec3 lutCoord = (res * 32.0 + 0.5) / 33.0;
+                vec3 graded = texture(uLut0, lutCoord).rgb * uLutWeights.x
+                    + texture(uLut1, lutCoord).rgb * uLutWeights.y
+                    + texture(uLut2, lutCoord).rgb * uLutWeights.z
+                    + texture(uLut3, lutCoord).rgb * uLutWeights.w;
+                res = clamp(mix(res, graded, 0.90), 0.0, 1.0);
+
+                // 5. Coupled selective Vibrance + Saturation with continuous smoothstep skin-tone shield
                 float luma = dot(res, vec3(0.299, 0.587, 0.114));
                 float maxC = max(res.r, max(res.g, res.b));
                 float minC = min(res.r, min(res.g, res.b));
@@ -473,16 +644,23 @@ class GlesGpuImageProcessor {
 
                 float cr = (res.r - luma) * 0.713 + 0.5;
                 float cb = (res.b - luma) * 0.564 + 0.5;
-                float crDist = max(0.0, max(0.525 - cr, cr - 0.675)) / 0.04;
-                float cbDist = max(0.0, max(0.300 - cb, cb - 0.495)) / 0.04;
-                float outsideSkin = clamp(max(crDist, cbDist), 0.0, 1.0);
-                float skinShield = mix(0.28, 1.0, outsideSkin);
+                float dCr = (cr - 0.595) / 0.075;
+                float dCb = (cb - 0.405) / 0.095;
+                float skinDist = sqrt(dCr * dCr + dCb * dCb);
+                float coreSkin = 1.0 - smoothstep(0.75, 1.65, skinDist);
+                float lumOk = smoothstep(0.08, 0.20, luma) * (1.0 - smoothstep(0.86, 0.98, luma));
+                float skinShield = mix(1.0, 1.0 - coreSkin * lumOk * 0.72, uSkinProtect);
 
                 float vibTerm = uVibrance * pow(1.0 - localSat, 1.25);
                 float satTerm = (uSaturation - 1.0) * (1.0 - 0.55 * localSat * localSat);
                 float chromaGain = 1.0 + (vibTerm + satTerm) * skinShield;
 
-                res = clamp(mix(vec3(luma), res, chromaGain), 0.0, 1.0);
+                res = softGamutCompress(mix(vec3(luma), res, chromaGain), luma);
+
+                // 6. +/-0.5 LSB Interleaved Gradient Noise dithering to prevent 8-bit sky/gradient banding
+                float ign = interleavedGradientNoise(vec2(pos) + vec2(uFrameSeed * 3.17, uFrameSeed * 1.93)) - 0.5;
+                res = clamp(res + ign * uDitherStrength, 0.0, 1.0);
+
                 imageStore(uOutput, pos, vec4(res, 1.0));
             }
         """

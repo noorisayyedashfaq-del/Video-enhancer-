@@ -21,7 +21,6 @@ class EngineDiagnosticsLogger(
     var extractionMs: Long = 0L
     val aiInferenceMs = AtomicLong(0L)
     val dncnnInferenceMs = AtomicLong(0L)
-    val faceAiMs = AtomicLong(0L)
     val enhancementMs = AtomicLong(0L)
     val encodingMs = AtomicLong(0L)
     var muxingMs: Long = 0L
@@ -119,7 +118,6 @@ class EngineDiagnosticsLogger(
             speedFallbackReason = speedFallbackReason,
             decoderBackend = decoderBackend,
             dncnnInferenceMs = dncnnInferenceMs.get(),
-            faceAiMs = faceAiMs.get(),
             upscaleScaleLabel = upscaleScaleLabel,
             perModelAccelerationSummary = perModelAccelerationSummary,
             staticTilesReused = staticTilesReused,

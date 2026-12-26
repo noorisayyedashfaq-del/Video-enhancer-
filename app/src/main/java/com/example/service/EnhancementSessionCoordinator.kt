@@ -99,7 +99,6 @@ class EnhancementSessionCoordinator private constructor(
                             onnxRuntimeReady = false,
                             realEsrganModelReady = onnxEngine.isRealEsrganReady,
                             dncnnModelReady = onnxEngine.isDncnnReady,
-                            yunetModelReady = frameProcessor.isFaceDetectorReady,
                             activeExecutionProvider = onnxEngine.providerLabel,
                             hardwareProfile = onnxEngine.adaptiveProfile,
                             diagnosticMessage = t.message ?: "Engine startup warning"

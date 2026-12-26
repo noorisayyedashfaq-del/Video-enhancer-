@@ -42,25 +42,11 @@ object ColorMath {
      * Skin protection reduces extra chroma gain to 25% of full vibrance/saturation boost.
      */
     fun skinNonMaskWeight(rNorm: Float, gNorm: Float, bNorm: Float): Float {
-        val y = 0.299f * rNorm + 0.587f * gNorm + 0.114f * bNorm
-        val cr = (rNorm - y) * 0.713f + 0.5f
-        val cb = (bNorm - y) * 0.564f + 0.5f
-        // Smooth distance to natural human skin YCrCb locus (Cr ~ 0.52..0.68, Cb ~ 0.30..0.49)
-        val crDist = when {
-            cr < 0.525f -> (0.525f - cr) / 0.04f
-            cr > 0.675f -> (cr - 0.675f) / 0.04f
-            else -> 0f
-        }
-        val cbDist = when {
-            cb < 0.300f -> (0.300f - cb) / 0.04f
-            cb > 0.495f -> (cb - 0.495f) / 0.04f
-            else -> 0f
-        }
-        val locusOutside = max(crDist, cbDist).coerceIn(0f, 1f)
-        val brightnessOk = if (y in 0.12f..0.92f) 1f else 0.4f
-        val inSkinStrength = (1f - locusOutside) * brightnessOk
-        // Retain 28% of boost on skin, 100% outside skin
-        return (1f - inSkinStrength * 0.72f).coerceIn(0.28f, 1f)
+        return ColorGradingLutMath.skinNonMaskWeightContinuous(
+            rNorm.toDouble(),
+            gNorm.toDouble(),
+            bNorm.toDouble()
+        )
     }
 
     /**
@@ -167,6 +153,10 @@ class ColorEnhancementEngine {
     private var crSkinMat: Mat? = null
     private var cbBoostMat: Mat? = null
     private var cbSkinMat: Mat? = null
+    private var skinMaskFloatMat: Mat? = null
+    private var invSkinMaskFloatMat: Mat? = null
+    private var chromaTmpAMat: Mat? = null
+    private var chromaTmpBMat: Mat? = null
 
     fun applyWhiteBalanceBgr(
         bgr: Mat,
@@ -215,19 +205,37 @@ class ColorEnhancementEngine {
         val cbB = cbBoostMat ?: Mat().also { cbBoostMat = it }
         val cbS = cbSkinMat ?: Mat().also { cbSkinMat = it }
 
-        // YCrCb human skin tone locus: Y=[30..235], Cr=[133..173], Cb=[77..127]
-        Core.inRange(ycrcb, Scalar(30.0, 133.0, 77.0), Scalar(235.0, 173.0, 127.0), skinMask)
-        Core.bitwise_not(skinMask, nonSkinMask)
+        // Continuous smoothstep-feathered skin protection mask (eliminates binary mask seams)
+        Core.inRange(ycrcb, Scalar(26.0, 130.0, 74.0), Scalar(238.0, 176.0, 130.0), skinMask)
+        Imgproc.GaussianBlur(skinMask, skinMask, org.opencv.core.Size(7.0, 7.0), 2.0)
 
         Core.LUT(crChan, fullLut, crB)
         Core.LUT(crChan, skinLut, crS)
         Core.LUT(cbChan, fullLut, cbB)
         Core.LUT(cbChan, skinLut, cbS)
 
-        crB.copyTo(crChan, nonSkinMask)
-        crS.copyTo(crChan, skinMask)
-        cbB.copyTo(cbChan, nonSkinMask)
-        cbS.copyTo(cbChan, skinMask)
+        val maskF = skinMaskFloatMat ?: Mat().also { skinMaskFloatMat = it }
+        val invMaskF = invSkinMaskFloatMat ?: Mat().also { invSkinMaskFloatMat = it }
+        val tmpA = chromaTmpAMat ?: Mat().also { chromaTmpAMat = it }
+        val tmpB = chromaTmpBMat ?: Mat().also { chromaTmpBMat = it }
+        skinMask.convertTo(maskF, CvType.CV_32FC1, 1.0 / 255.0)
+        maskF.convertTo(invMaskF, CvType.CV_32FC1, -1.0, 1.0)
+
+        // Cr continuous blend: crB * (1 - mask) + crS * mask
+        crB.convertTo(tmpA, CvType.CV_32FC1)
+        crS.convertTo(tmpB, CvType.CV_32FC1)
+        Core.multiply(tmpA, invMaskF, tmpA)
+        Core.multiply(tmpB, maskF, tmpB)
+        Core.add(tmpA, tmpB, tmpA)
+        tmpA.convertTo(crChan, CvType.CV_8UC1)
+
+        // Cb continuous blend: cbB * (1 - mask) + cbS * mask
+        cbB.convertTo(tmpA, CvType.CV_32FC1)
+        cbS.convertTo(tmpB, CvType.CV_32FC1)
+        Core.multiply(tmpA, invMaskF, tmpA)
+        Core.multiply(tmpB, maskF, tmpB)
+        Core.add(tmpA, tmpB, tmpA)
+        tmpA.convertTo(cbChan, CvType.CV_8UC1)
     }
 
     fun applyFastColorEnhancementBgr(
@@ -298,5 +306,9 @@ class ColorEnhancementEngine {
         crSkinMat?.release(); crSkinMat = null
         cbBoostMat?.release(); cbBoostMat = null
         cbSkinMat?.release(); cbSkinMat = null
+        skinMaskFloatMat?.release(); skinMaskFloatMat = null
+        invSkinMaskFloatMat?.release(); invSkinMaskFloatMat = null
+        chromaTmpAMat?.release(); chromaTmpAMat = null
+        chromaTmpBMat?.release(); chromaTmpBMat = null
     }
 }

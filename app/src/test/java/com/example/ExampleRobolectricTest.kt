@@ -38,7 +38,6 @@ class ExampleRobolectricTest {
         val requiredAssets = listOf(
             "ai_models/realesrgan/realesr_general_x4v3.onnx",
             "ai_models/denoise/clearkit-denoise-v1.onnx",
-            "ai_models/face_enhancement/face_detection_yunet_2023mar.onnx",
             "processing/enhancement_profiles.json",
             "configuration/device_profiles.json"
         )
@@ -46,6 +45,14 @@ class ExampleRobolectricTest {
             val bytes = context.assets.open(asset).use { it.readBytes() }
             assertTrue("Asset $asset should be non-empty", bytes.isNotEmpty())
         }
+
+        // Verify YuNet face detection model has been completely removed from bundled assets
+        val aiModelDirs = context.assets.list("ai_models")?.toList().orEmpty()
+        assertFalse("face_enhancement directory must be removed", aiModelDirs.contains("face_enhancement"))
+        val yunetRemoved = runCatching {
+            context.assets.open("ai_models/face_enhancement/face_detection_yunet_2023mar.onnx").close()
+        }.isFailure
+        assertTrue("YuNet ONNX asset must not exist in APK assets", yunetRemoved)
 
         // Verify all four enhancement presets load with exact colour, AI, and tile config
         val profiles = EnhancementProfileRepository(context).loadProfiles()
@@ -63,7 +70,6 @@ class ExampleRobolectricTest {
         assertEquals(1, c1.targetTilesPerFrame)
         assertEquals(42f, c1.aiStrengthPercent, 0.01f)
         assertEquals(30f, c1.dncnnStrengthPercent, 0.01f)
-        assertEquals(40f, c1.faceEnhancePercent, 0.01f)
 
         val c2 = profiles.getValue(EnhancementMode.HD_PLUS)
         assertEquals("HD+", c2.displayName)
@@ -76,7 +82,6 @@ class ExampleRobolectricTest {
         assertEquals(2, c2.targetTilesPerFrame)
         assertEquals(66f, c2.aiStrengthPercent, 0.01f)
         assertEquals(52f, c2.dncnnStrengthPercent, 0.01f)
-        assertEquals(62f, c2.faceEnhancePercent, 0.01f)
 
         val c3 = profiles.getValue(EnhancementMode.FHD)
         assertEquals("FHD", c3.displayName)
@@ -89,7 +94,6 @@ class ExampleRobolectricTest {
         assertEquals(3, c3.targetTilesPerFrame)
         assertEquals(82f, c3.aiStrengthPercent, 0.01f)
         assertEquals(72f, c3.dncnnStrengthPercent, 0.01f)
-        assertEquals(78f, c3.faceEnhancePercent, 0.01f)
 
         val c4 = profiles.getValue(EnhancementMode.TWO_K)
         assertEquals("2K", c4.displayName)
@@ -102,7 +106,6 @@ class ExampleRobolectricTest {
         assertEquals(4, c4.targetTilesPerFrame)
         assertEquals(94f, c4.aiStrengthPercent, 0.01f)
         assertEquals(88f, c4.dncnnStrengthPercent, 0.01f)
-        assertEquals(92f, c4.faceEnhancePercent, 0.01f)
         assertEquals(0f, c4.temperatureShift, 0.01f)
         assertEquals(0f, c4.hueShift, 0.01f)
     }

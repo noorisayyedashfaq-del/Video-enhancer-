@@ -100,7 +100,7 @@ Verified directly on disk on `2026-12-25` unless marked *historical*:
   - `torch>=2.1.0` (BSD-3-Clause), `numpy>=1.24.0` (BSD-3-Clause), `pillow>=10.0.0` (MIT-CMU / HPND), `scipy>=1.10.0` (BSD-3-Clause), `onnx>=1.15.0` (Apache-2.0), `onnxruntime>=1.17.0` (MIT).
   - `benchmark_models.py` calls external `ffmpeg` (LGPL/GPL depending on build; not bundled in the app).
   - Training scripts lack standalone SPDX headers except `complete_clearkit_dncnn.py:33`.
-- **Stale Third-Party License Docs Retained for Review:** `LICENSE-DNCNN.txt`, `THIRD_PARTY_LICENSES.md`, and `THIRD_PARTY_NOTICES.md` still reference the previously bundled (now removed) MIT KAIR `dncnn.onnx`. They were preserved intact pending manual license documentation review. Other bundled app models (`realesr_general_x4v3.onnx` BSD-3-Clause, `face_detection_yunet_2023mar.onnx` MIT/BSD-3/Apache-2.0) and Google Play Services/AdMob SDKs are separate from ClearKit-DnCNN.
+- **Stale Third-Party License Docs Retained for Review:** `LICENSE-DNCNN.txt`, `THIRD_PARTY_LICENSES.md`, and `THIRD_PARTY_NOTICES.md` still reference the previously bundled (now removed) MIT KAIR `dncnn.onnx`. They were preserved intact pending manual license documentation review. Other bundled app models (`realesr_general_x4v3.onnx` BSD-3-Clause) and Google Play Services/AdMob SDKs are separate from ClearKit-DnCNN. (YuNet face detection was completely removed from the repository and app.)
 
 ---
 

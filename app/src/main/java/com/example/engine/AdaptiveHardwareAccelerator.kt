@@ -28,7 +28,7 @@ import kotlin.math.min
  * Hardware Capability Prober, Operator Verification Gate, Independent Per-Model Benchmarker,
  * and Persistent Hardware Profile Manager for ClearKit.
  *
- * Evaluates Real-ESRGAN, DnCNN, and Face AI (YuNet) independently across GPU, NPU, and CPU
+ * Evaluates Real-ESRGAN and DnCNN independently across GPU, NPU, and CPU
  * candidates at realistic production workloads, never assuming GPU > NPU > CPU without
  * verified benchmark latency.
  */
@@ -50,8 +50,6 @@ class AdaptiveHardwareAccelerator(
     fun buildOrRestoreExecutionBundle(
         srFile: File,
         dncnnFile: File,
-        yunetFile: File,
-        yunetRunner: YuNetOnnxRunner,
         capabilities: DeviceCapabilities,
         forceRebenchmark: Boolean = false,
         logger: EngineDiagnosticsLogger? = null
@@ -59,7 +57,7 @@ class AdaptiveHardwareAccelerator(
         val probe = capabilities.hardwareProbeSnapshot
             ?: DeviceCapabilityDetector(context).probeHardwareSnapshot()
         val appVer = resolveAppVersionCode()
-        val modelSig = buildModelSignature(srFile, dncnnFile, yunetFile)
+        val modelSig = buildModelSignature(srFile, dncnnFile)
         val fingerprint = "${Build.FINGERPRINT}|${probe.cpuTopology.bigCoreCount}/${probe.cpuTopology.totalCores}"
 
         if (!forceRebenchmark) {
@@ -75,10 +73,7 @@ class AdaptiveHardwareAccelerator(
                     profile = cached,
                     srFile = srFile,
                     dncnnFile = dncnnFile,
-                    yunetFile = yunetFile,
-                    yunetRunner = yunetRunner,
                     probe = probe,
-                    capabilities = capabilities,
                     logger = logger
                 )
                 if (restored != null) {
@@ -88,7 +83,7 @@ class AdaptiveHardwareAccelerator(
             }
         }
 
-        // Fresh calibration: probe & benchmark all 3 AI models independently
+        // Fresh calibration: probe & benchmark both AI models independently
         val threadCandidates = AdaptiveHardwareSelector.buildSmartXnnpackThreadCandidates(
             topology = probe.cpuTopology,
             maxTierThreads = capabilities.inferenceThreads.coerceAtLeast(4)
@@ -128,30 +123,6 @@ class AdaptiveHardwareAccelerator(
             AdaptiveHardwareSelector.selectPlanForModel(ModelKind.DNCNN, emptyList()) to emptyList()
         }
 
-        // 3. Face AI (YuNet) [1, 3, 320, 320] across ORT (GPU/NPU/XNNPACK) & OpenCV (OpenCL/Vulkan/CPU)
-        val facePlan = if (yunetFile.exists() && yunetFile.length() > 0L) {
-            val faceSpecs = buildCandidateSpecs(
-                probe = probe,
-                availableProviders = availableProviders,
-                threadCandidates = threadCandidates
-            )
-            val faceFactories = faceSpecs.map { (backendId, threads) ->
-                Triple(backendId, threads) {
-                    createSessionForBackend(yunetFile, ModelKind.FACE_YUNET, backendId, threads, availableProviders)
-                }
-            }
-            yuNetRunnerSafeBenchmark(
-                yunetRunner = yunetRunner,
-                yunetPath = yunetFile.absolutePath,
-                candidateFactories = faceFactories,
-                openClAvailable = probe.openClSupported,
-                vulkanAvailable = probe.vulkanComputeSupported,
-                logger = logger
-            )
-        } else {
-            AdaptiveHardwareSelector.selectPlanForModel(ModelKind.FACE_YUNET, emptyList())
-        }
-
         val freshProfile = AdaptiveHardwareProfile(
             deviceFingerprint = fingerprint,
             appVersionCode = appVer,
@@ -159,8 +130,7 @@ class AdaptiveHardwareAccelerator(
             probeSnapshot = probe,
             plans = mapOf(
                 ModelKind.REAL_ESRGAN to srResult.first,
-                ModelKind.DNCNN to dncnnResult.first,
-                ModelKind.FACE_YUNET to facePlan
+                ModelKind.DNCNN to dncnnResult.first
             ),
             benchmarkedAtEpochMs = System.currentTimeMillis(),
             fromCache = false
@@ -170,8 +140,7 @@ class AdaptiveHardwareAccelerator(
         logger?.info(
             "Adaptive Hardware Profile Benchmarked: ${freshProfile.compactSummaryPill()} • " +
                 "SR=${srResult.first.selectedLabel}(${srResult.first.measuredLatencyMs}ms) • " +
-                "DnCNN=${dncnnResult.first.selectedLabel}(${dncnnResult.first.measuredLatencyMs}ms) • " +
-                "Face=${facePlan.selectedLabel}(${facePlan.measuredLatencyMs}ms)"
+                "DnCNN=${dncnnResult.first.selectedLabel}(${dncnnResult.first.measuredLatencyMs}ms)"
         )
 
         return ActiveSessionsBundle(
@@ -185,16 +154,12 @@ class AdaptiveHardwareAccelerator(
         profile: AdaptiveHardwareProfile,
         srFile: File,
         dncnnFile: File,
-        yunetFile: File,
-        yunetRunner: YuNetOnnxRunner,
         probe: HardwareProbeSnapshot,
-        capabilities: DeviceCapabilities,
         logger: EngineDiagnosticsLogger?
     ): ActiveSessionsBundle? {
         return try {
             val srPlan = profile.plans[ModelKind.REAL_ESRGAN] ?: return null
             val dnPlan = profile.plans[ModelKind.DNCNN] ?: return null
-            val facePlan = profile.plans[ModelKind.FACE_YUNET] ?: return null
 
             val availableProviders = runCatching { OrtEnvironment.getAvailableProviders() }
                 .getOrDefault(EnumSet.of(OrtProvider.CPU))
@@ -208,31 +173,7 @@ class AdaptiveHardwareAccelerator(
                 return null
             }
 
-            if (yunetFile.exists()) {
-                val restoredFaceCandidates = ArrayList<Triple<BackendCandidateId, Int, OrtSession>>()
-                for (backendId in facePlan.fallbackChain) {
-                    if (backendId == BackendCandidateId.OPENCV_CPU ||
-                        backendId == BackendCandidateId.OPENCV_OPENCL ||
-                        backendId == BackendCandidateId.OPENCV_VULKAN
-                    ) {
-                        continue
-                    }
-                    val threads = facePlan.evaluatedBackends.firstOrNull { it.backendId == backendId }?.threads
-                        ?: capabilities.inferenceThreads
-                    createSessionForBackend(yunetFile, ModelKind.FACE_YUNET, backendId, threads, availableProviders)?.let {
-                        restoredFaceCandidates.add(Triple(backendId, threads, it))
-                    }
-                }
-                // Re-verify tiny Face AI chain cleanly so active runner is armed
-                yunetRunner.benchmarkAndSelectBest(
-                    yunetPath = yunetFile.absolutePath,
-                    candidateOrtSessions = restoredFaceCandidates,
-                    openClAvailable = probe.openClSupported && facePlan.fallbackChain.contains(BackendCandidateId.OPENCV_OPENCL),
-                    vulkanAvailable = probe.vulkanComputeSupported && facePlan.fallbackChain.contains(BackendCandidateId.OPENCV_VULKAN),
-                    logger = logger
-                )
-            }
-
+            logger?.info("Restored SR & DnCNN sessions from cached hardware profile")
             ActiveSessionsBundle(
                 profile = profile,
                 srRankedSessions = srSessions,
@@ -263,27 +204,6 @@ class AdaptiveHardwareAccelerator(
         return list
     }
 
-    private fun yuNetRunnerSafeBenchmark(
-        yunetRunner: YuNetOnnxRunner,
-        yunetPath: String,
-        candidateFactories: List<Triple<BackendCandidateId, Int, () -> OrtSession?>>,
-        openClAvailable: Boolean,
-        vulkanAvailable: Boolean,
-        logger: EngineDiagnosticsLogger?
-    ): ModelExecutionPlan {
-        return try {
-            yunetRunner.benchmarkAndSelectBestFactories(
-                yunetPath = yunetPath,
-                candidateFactories = candidateFactories,
-                openClAvailable = openClAvailable,
-                vulkanAvailable = vulkanAvailable,
-                logger = logger
-            )
-        } catch (t: Throwable) {
-            logger?.warn("YuNet benchmark fallback (${t.message})")
-            AdaptiveHardwareSelector.selectPlanForModel(ModelKind.FACE_YUNET, emptyList())
-        }
-    }
 
     private fun benchmarkOnnxModelCandidates(
         modelKind: ModelKind,
@@ -631,8 +551,8 @@ class AdaptiveHardwareAccelerator(
         }
     }
 
-    private fun buildModelSignature(srFile: File, dncnnFile: File, yunetFile: File): String {
-        return "${srFile.length()}_${dncnnFile.length()}_${yunetFile.length()}"
+    private fun buildModelSignature(srFile: File, dncnnFile: File): String {
+        return "${srFile.length()}_${dncnnFile.length()}"
     }
 
     private fun resolveAppVersionCode(): Long {

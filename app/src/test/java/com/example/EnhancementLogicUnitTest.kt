@@ -19,7 +19,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.opencv.core.Rect
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -206,7 +205,7 @@ class EnhancementLogicUnitTest {
     }
 
     @Test
-    fun `smart adjuster progressively ramps Real-ESRGAN, DnCNN, and Face AI while keeping color filters natural`() {
+    fun `smart adjuster progressively ramps Real-ESRGAN and DnCNN while keeping color filters natural`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val profiles = EnhancementProfileRepository(context).loadProfiles()
         val engine = SmartAutoAdjustmentEngine()
@@ -235,7 +234,6 @@ class EnhancementLogicUnitTest {
         // Strict progressive neural enhancement across HD -> HD+ -> FHD -> 2K
         assertTrue(p1.aiStrength < p2.aiStrength && p2.aiStrength < p3.aiStrength && p3.aiStrength < p4.aiStrength)
         assertTrue(p1.dncnnStrength < p2.dncnnStrength && p2.dncnnStrength < p3.dncnnStrength && p3.dncnnStrength < p4.dncnnStrength)
-        assertTrue(p1.faceEnhanceStrength < p2.faceEnhanceStrength && p2.faceEnhanceStrength < p3.faceEnhanceStrength && p3.faceEnhanceStrength < p4.faceEnhanceStrength)
         assertTrue(p1.useAiDenoise && p2.useAiDenoise && p3.useAiDenoise && p4.useAiDenoise)
 
         // Genuine visible yet natural color mastering + active detail recovery & smoothness parameters
@@ -266,25 +264,12 @@ class EnhancementLogicUnitTest {
     }
 
     @Test
-    fun `temporal face box smoothing prevents bounding box shimmer within frame bounds`() {
-        val prev = listOf(Rect(100, 80, 60, 70))
-        val curr = listOf(Rect(110, 90, 66, 74))
-        val smoothed = OpenCvFrameProcessor.smoothFaceBoxes(prev, curr, frameW = 480, frameH = 360)
-        assertEquals(1, smoothed.size)
-        val box = smoothed[0]
-        assertTrue(box.x in 101..109)
-        assertTrue(box.y in 81..89)
-        assertTrue(box.x + box.width <= 480 && box.y + box.height <= 360)
-    }
-
-    @Test
-    fun `diagnostics logger records SR, DnCNN, Face AI, and upscale scale factor telemetry`() {
+    fun `diagnostics logger records SR, DnCNN, and upscale scale factor telemetry`() {
         val logger = EngineDiagnosticsLogger()
         logger.modelInitMs = 210L
         logger.analysisMs = 140L
         logger.aiInferenceMs.set(3200L)
         logger.dncnnInferenceMs.set(900L)
-        logger.faceAiMs.set(620L)
         logger.encodingMs.set(950L)
 
         val report = logger.buildReport(
@@ -302,7 +287,6 @@ class EnhancementLogicUnitTest {
 
         assertEquals(3200L, report.aiInferenceMs)
         assertEquals(900L, report.dncnnInferenceMs)
-        assertEquals(620L, report.faceAiMs)
         assertEquals("4.0x", report.upscaleScaleLabel)
         assertEquals(384, report.finalTileSize)
         assertTrue(report.analysisReusedFromCache)

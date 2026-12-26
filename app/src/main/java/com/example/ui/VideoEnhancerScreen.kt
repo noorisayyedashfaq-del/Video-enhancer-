@@ -783,9 +783,6 @@ private fun EnhancementReportCard(result: EnhancementResult) {
             val appliedLine = buildString {
                 append("AI Models: Real-ESRGAN ${if (result.usedAiSuperResolution) "Active" else "Fallback"}")
                 append(" • DnCNN ${if (result.usedAiDenoise) "Active" else "Off"}")
-                if (result.facesEnhancedCount > 0) {
-                    append(" • Face AI (${result.facesEnhancedCount} detections)")
-                }
                 append(" • ${result.originalMetadata.resolutionLabel} → ${result.outputDimensions.label}")
             }
             Text(
@@ -808,7 +805,7 @@ private fun EnhancementReportCard(result: EnhancementResult) {
                 Text(
                     text = "Engine: $perModelText • $tileLabel • " +
                         "SR ${diag.aiInferenceMs / 1000}s • DnCNN ${diag.dncnnInferenceMs / 1000}s • " +
-                        "Face ${diag.faceAiMs / 1000}s • Encode ${diag.encodingMs / 1000}s • Peak ${diag.peakMemoryMb}MB",
+                        "Encode ${diag.encodingMs / 1000}s • Peak ${diag.peakMemoryMb}MB",
                     style = MaterialTheme.typography.labelSmall,
                     color = SubtleSteel
                 )
@@ -1078,8 +1075,7 @@ private fun AdaptiveHardwareDiagnosticsDialog(
                 } else {
                     listOf(
                         ModelKind.REAL_ESRGAN,
-                        ModelKind.DNCNN,
-                        ModelKind.FACE_YUNET
+                        ModelKind.DNCNN
                     ).forEach { modelKind ->
                         val plan = profile.plans[modelKind]
                         Surface(
